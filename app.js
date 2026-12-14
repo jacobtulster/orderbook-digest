@@ -371,10 +371,7 @@ function setLive(stateName, label) {
   els.liveBadge.textContent = label;
 }
 
-async function loadDigest() {
-  const res = await fetch(`${FEED}/digest`, { cache: 'no-store' });
-  if (!res.ok) throw new Error(`Feed ${res.status}`);
-  const data = await res.json();
+function applyDigest(data) {
   state.alerts = Array.isArray(data.alerts) ? data.alerts : [];
   state.backfill = data.backfill || null;
   state.updatedAt = data.updatedAt;
@@ -384,13 +381,74 @@ async function loadDigest() {
   render();
 }
 
+function rememberDigest(data) {
+  try {
+    sessionStorage.setItem('orderbook-digest', JSON.stringify({
+      savedAt: Date.now(),
+      updatedAt: data.updatedAt,
+      backfill: data.backfill || null,
+      alerts: data.alerts || [],
+    }));
+  } catch {
+    /* storage can be full or blocked */
+  }
+}
+
+function restoreDigest() {
+  try {
+    const cached = JSON.parse(sessionStorage.getItem('orderbook-digest') || 'null');
+    if (!cached || !Array.isArray(cached.alerts) || Date.now() - cached.savedAt > 30 * 60000) return;
+    applyDigest(cached);
+    setLive('loading', 'Refreshing');
+  } catch {
+    /* ignore a bad cache */
+  }
+}
+
+let digestLoad = null;
+let digestAgain = false;
+
+async function loadDigest() {
+  if (digestLoad) {
+    digestAgain = true;
+    return digestLoad;
+  }
+  digestLoad = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const res = await fetch(`${FEED}/digest`, { cache: 'no-store', signal: controller.signal });
+      if (!res.ok) throw new Error(`Feed ${res.status}`);
+      const data = await res.json();
+      applyDigest(data);
+      rememberDigest(data);
+    } finally {
+      clearTimeout(timer);
+    }
+  })().finally(() => {
+    digestLoad = null;
+    if (digestAgain) {
+      digestAgain = false;
+      loadDigest().catch(() => {});
+    }
+  });
+  return digestLoad;
+}
+
 function connectLive() {
   try {
     const es = new EventSource(`${FEED}/events`);
-    es.addEventListener('alert', () => loadDigest().catch(() => {}));
-    es.addEventListener('backfill', () => loadDigest().catch(() => {}));
-    es.addEventListener('ready', () => loadDigest().catch(() => {}));
-    es.onerror = () => setLive('loading', 'Reconnecting');
+    let refreshTimer = 0;
+    const refresh = () => {
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => loadDigest().catch(() => {}), 400);
+    };
+    es.addEventListener('alert', refresh);
+    es.addEventListener('backfill', refresh);
+    es.addEventListener('ready', refresh);
+    es.onerror = () => {
+      if (!state.alerts.length) setLive('loading', 'Reconnecting');
+    };
   } catch {
     /* polling still runs */
   }
@@ -419,11 +477,33 @@ els.games.addEventListener('click', (event) => {
   btn.closest('.card').classList.toggle('open');
 });
 
-loadDigest().catch((err) => {
-  setLive('error', 'Feed offline');
-  els.statusLine.textContent = `Could not reach the live feed (${err.message}).`;
-});
+restoreDigest();
+els.statusLine.textContent = state.alerts.length ? els.statusLine.textContent : 'Loading takes…';
+
+async function loadWithRetry(attempt) {
+  try {
+    await loadDigest();
+  } catch (err) {
+    if (state.alerts.length) {
+      setLive('loading', 'Retrying');
+      return;
+    }
+    if (attempt < 4) {
+      setLive('loading', 'Connecting');
+      els.statusLine.textContent = 'Still loading the live feed…';
+      await new Promise((resolve) => setTimeout(resolve, 800 * (attempt + 1)));
+      return loadWithRetry(attempt + 1);
+    }
+    setLive('error', 'Feed offline');
+    els.statusLine.textContent = `Could not reach the live feed (${err.message}).`;
+  }
+}
+
+loadWithRetry(0);
 connectLive();
 setInterval(() => {
-  loadDigest().catch(() => {});
-}, 12000);
+  if (document.hidden) return;
+  loadDigest().catch(() => {
+    if (state.alerts.length) setLive('loading', 'Retrying');
+  });
+}, 15000);
