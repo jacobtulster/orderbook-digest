@@ -41,18 +41,13 @@ function ago(ts) {
   return `${Math.round(hr / 24)}d ago`;
 }
 
-function startOfLocalDay(ms = Date.now()) {
-  const d = new Date(ms);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
-}
-
-function sameLocalDay(a, b) {
-  const da = new Date(a);
-  const db = new Date(b);
-  return da.getFullYear() === db.getFullYear()
-    && da.getMonth() === db.getMonth()
-    && da.getDate() === db.getDate();
+function slateDate(ms) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/New_York',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(ms));
 }
 
 function parseTiming(text) {
@@ -95,21 +90,11 @@ function gameTiming(alerts) {
 
 function inBoard(game) {
   const now = Date.now();
-  const todayStart = startOfLocalDay(now);
-  const horizon = now + 24 * 3600000;
   const startMs = game.startMs;
-  const latestMs = Date.parse(game.latestTs || game.lastTs);
-  const startedToday = Number.isFinite(startMs) && startMs >= todayStart && startMs <= now + 60000;
-  const startsSoon = Number.isFinite(startMs) && startMs > now - 60000 && startMs <= horizon;
-  const liveToday = (game.status === 'live' || game.status === 'started')
-    && ((Number.isFinite(startMs) && (sameLocalDay(startMs, now) || startMs >= todayStart - 6 * 3600000))
-      || (Number.isFinite(latestMs) && sameLocalDay(latestMs, now)));
-  const endedToday = game.status === 'ended'
-    && ((Number.isFinite(startMs) && sameLocalDay(startMs, now))
-      || (Number.isFinite(latestMs) && sameLocalDay(latestMs, now)));
-  if (startsSoon) return true;
-  if (startedToday || liveToday || endedToday) return true;
-  return false;
+  if (!Number.isFinite(startMs)) return false;
+  const startsInNextDay = startMs > now && startMs <= now + 24 * 3600000;
+  const onTodaysSlate = slateDate(startMs) === slateDate(now);
+  return startsInNextDay || onTodaysSlate;
 }
 
 function whenLabel(game) {
