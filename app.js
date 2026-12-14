@@ -58,6 +58,21 @@ function gameKey(alert) {
   return alert.gameId || `${alert.sport}|${alert.matchup}`;
 }
 
+function canonicalName(name, names) {
+  const raw = String(name || '').trim();
+  const lower = raw.toLowerCase();
+  if (!lower) return raw;
+  let best = raw;
+  for (const other of names) {
+    const candidate = String(other || '').trim();
+    const otherLower = candidate.toLowerCase();
+    if (!otherLower || otherLower === lower || candidate.length <= best.length) continue;
+    const first = otherLower.split(/\s+/)[0];
+    if (otherLower.startsWith(`${lower} `) || first === lower) best = candidate;
+  }
+  return best;
+}
+
 function groupGames(alerts) {
   const map = new Map();
   for (const alert of alerts) {
@@ -71,6 +86,7 @@ function groupGames(alerts) {
         lastTs: alert.ts,
         alerts: [],
         sides: new Map(),
+        rawSides: [],
       });
     }
     const game = map.get(key);
@@ -83,6 +99,17 @@ function groupGames(alerts) {
     const addSide = (name, takeAlert) => {
       const label = String(name || '').trim();
       if (!label) return;
+      game.rawSides.push({ label, takeAlert });
+    };
+
+    addSide(alert.team, alert);
+    addSide(alert.opponent, null);
+  }
+
+  return [...map.values()].map((game) => {
+    const labels = game.rawSides.map((row) => row.label);
+    for (const row of game.rawSides) {
+      const label = canonicalName(row.label, labels);
       const id = label.toLowerCase();
       if (!game.sides.has(id)) {
         game.sides.set(id, {
@@ -94,21 +121,15 @@ function groupGames(alerts) {
           lastTake: '',
         });
       }
-      if (!takeAlert) return;
+      if (!row.takeAlert) continue;
       const side = game.sides.get(id);
       side.count += 1;
       side.name = label;
-      side.lastTake = takeAlert.take;
-      if (takeAlert.kind === 'moneyline') side.moneyline += 1;
-      else if (takeAlert.kind === 'spread') side.spread += 1;
+      side.lastTake = row.takeAlert.take;
+      if (row.takeAlert.kind === 'moneyline') side.moneyline += 1;
+      else if (row.takeAlert.kind === 'spread') side.spread += 1;
       else side.other += 1;
-    };
-
-    addSide(alert.team, alert);
-    addSide(alert.opponent, null);
-  }
-
-  return [...map.values()].map((game) => {
+    }
     const sides = [...game.sides.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
     const total = sides.reduce((n, s) => n + s.count, 0);
     const top = sides[0] || { count: 0, name: '' };
