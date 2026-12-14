@@ -165,6 +165,29 @@ h1 {
 
 .sort select { width: auto; }
 
+.scope {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.status-pill {
+  display: inline-flex;
+  margin-left: 8px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.14);
+  color: var(--warn);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.status-pill.live { background: rgba(52, 211, 153, 0.14); color: var(--good); }
+.status-pill.ended { background: rgba(147, 160, 181, 0.16); color: var(--muted); }
+
 .seg {
   display: flex;
   background: var(--card);

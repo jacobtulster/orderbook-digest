@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=2">
+  <link rel="stylesheet" href="styles.css?v=3">
 </head>
 <body>
   <div class="page">
@@ -16,7 +16,7 @@
       <div>
         <p class="eyebrow">4casters order book</p>
         <h1>Take counts by game</h1>
-        <p class="lede">Every Discord alert, rolled up so you can see how often the feed says take each side.</p>
+        <p class="lede">Games in the next 24 hours, plus today’s live and finished games, counted by how often the feed says take each side.</p>
       </div>
       <div class="hero-status">
         <span id="liveBadge" class="live-badge" data-state="loading">Connecting</span>
@@ -48,16 +48,11 @@
         <span class="sr-only">Search games</span>
         <input id="search" type="search" placeholder="Search a team or game" autocomplete="off">
       </label>
-      <div class="seg" id="windowSeg" role="tablist" aria-label="Time window">
-        <button type="button" data-window="today">Today</button>
-        <button type="button" data-window="6h">6 hours</button>
-        <button type="button" data-window="24h" class="on">24 hours</button>
-        <button type="button" data-window="all">All alerts</button>
-      </div>
+      <p class="scope">Next 24 hours · today’s live and finished games stay on the board</p>
       <label class="sort">
         Sort
         <select id="sort">
-          <option value="recent">Most recent</option>
+          <option value="start">Soonest start</option>
           <option value="alerts">Most alerts</option>
           <option value="lean">Strongest lean</option>
           <option value="split">Closest split</option>
@@ -69,6 +64,6 @@
     <p id="statusLine" class="status-line">Loading takes…</p>
     <main id="games" class="games"></main>
   </div>
-  <script src="app.js?v=2"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>

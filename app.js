@@ -2,9 +2,8 @@ const FEED = 'https://orderbook-pings.fly.dev';
 
 const state = {
   alerts: [],
-  window: '24h',
   sport: 'all',
-  sort: 'recent',
+  sort: 'start',
   query: '',
   backfill: null,
   updatedAt: null,
@@ -22,7 +21,6 @@ const els = {
   statAlerts: document.getElementById('statAlerts'),
   statLeans: document.getElementById('statLeans'),
   statLast: document.getElementById('statLast'),
-  windowSeg: document.getElementById('windowSeg'),
 };
 
 function pretty(text) {
@@ -43,15 +41,88 @@ function ago(ts) {
   return `${Math.round(hr / 24)}d ago`;
 }
 
-function inWindow(alert) {
-  const t = Date.parse(alert.ts);
-  if (!Number.isFinite(t)) return false;
-  if (state.window === 'all') return true;
-  if (state.window === '6h') return Date.now() - t <= 6 * 3600000;
-  if (state.window === '24h') return Date.now() - t <= 24 * 3600000;
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  return t >= start.getTime();
+function startOfLocalDay(ms = Date.now()) {
+  const d = new Date(ms);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+function sameLocalDay(a, b) {
+  const da = new Date(a);
+  const db = new Date(b);
+  return da.getFullYear() === db.getFullYear()
+    && da.getMonth() === db.getMonth()
+    && da.getDate() === db.getDate();
+}
+
+function parseTiming(text) {
+  const value = String(text || '').trim();
+  if (!value) return null;
+  if (/^live now$/i.test(value)) return { kind: 'live' };
+  if (/^final$/i.test(value)) return { kind: 'ended' };
+  if (/started|about to tip/i.test(value)) return { kind: 'live', minutes: 0 };
+  const days = value.match(/(\d+)\s*d/);
+  const hours = value.match(/(\d+)\s*h/);
+  const mins = value.match(/(\d+)\s*m/);
+  if (!days && !hours && !mins) return null;
+  const minutes = (days ? Number(days[1]) * 1440 : 0)
+    + (hours ? Number(hours[1]) * 60 : 0)
+    + (mins ? Number(mins[1]) : 0);
+  return { kind: 'upcoming', minutes };
+}
+
+function gameTiming(alerts) {
+  const ordered = alerts.slice().sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
+  let status = 'upcoming';
+  let startMs = null;
+  for (const alert of ordered) {
+    const parsed = parseTiming(alert.timeText);
+    if (!parsed) continue;
+    if (parsed.kind === 'live' || parsed.kind === 'ended') {
+      status = parsed.kind;
+      if (parsed.minutes === 0 && startMs == null) startMs = Date.parse(alert.ts);
+      continue;
+    }
+    const estimate = Date.parse(alert.ts) + parsed.minutes * 60000;
+    if (Number.isFinite(estimate)) {
+      startMs = estimate;
+      break;
+    }
+  }
+  if (status === 'upcoming' && Number.isFinite(startMs) && startMs <= Date.now()) status = 'started';
+  return { status, startMs, latestTs: ordered[0] ? ordered[0].ts : '' };
+}
+
+function inBoard(game) {
+  const now = Date.now();
+  const todayStart = startOfLocalDay(now);
+  const horizon = now + 24 * 3600000;
+  const startMs = game.startMs;
+  const latestMs = Date.parse(game.latestTs || game.lastTs);
+  const startedToday = Number.isFinite(startMs) && startMs >= todayStart && startMs <= now + 60000;
+  const startsSoon = Number.isFinite(startMs) && startMs > now - 60000 && startMs <= horizon;
+  const liveToday = (game.status === 'live' || game.status === 'started')
+    && ((Number.isFinite(startMs) && (sameLocalDay(startMs, now) || startMs >= todayStart - 6 * 3600000))
+      || (Number.isFinite(latestMs) && sameLocalDay(latestMs, now)));
+  const endedToday = game.status === 'ended'
+    && ((Number.isFinite(startMs) && sameLocalDay(startMs, now))
+      || (Number.isFinite(latestMs) && sameLocalDay(latestMs, now)));
+  if (startsSoon) return true;
+  if (startedToday || liveToday || endedToday) return true;
+  return false;
+}
+
+function whenLabel(game) {
+  if (game.status === 'live') return 'Live now';
+  if (game.status === 'ended') return 'Finished today';
+  if (!Number.isFinite(game.startMs)) return ago(game.lastTs);
+  const diff = game.startMs - Date.now();
+  if (diff <= 0) return 'Started today';
+  const totalMin = Math.max(1, Math.round(diff / 60000));
+  if (totalMin < 60) return `Starts in ${totalMin}m`;
+  const hours = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  return mins ? `Starts in ${hours}h ${mins}m` : `Starts in ${hours}h`;
 }
 
 function gameKey(alert) {
@@ -135,34 +206,39 @@ function groupGames(alerts) {
     const top = sides[0] || { count: 0, name: '' };
     const second = sides[1] || { count: 0, name: '' };
     const share = total ? top.count / total : 0;
-    return { ...game, sides, total, top, second, share };
+    const timing = gameTiming(game.alerts);
+    return { ...game, sides, total, top, second, share, ...timing };
   });
 }
 
-function visibleAlerts() {
+function boardGames() {
+  return groupGames(state.alerts).filter(inBoard);
+}
+
+function visibleGames() {
   const q = state.query.trim().toLowerCase();
-  return state.alerts.filter((alert) => {
-    if (!inWindow(alert)) return false;
-    if (state.sport !== 'all' && alert.sport !== state.sport) return false;
+  return boardGames().filter((game) => {
+    if (state.sport !== 'all' && game.sport !== state.sport) return false;
     if (!q) return true;
-    return [alert.matchup, alert.team, alert.opponent, alert.take, alert.sport]
+    const hay = [game.matchup, game.sport, ...game.sides.map((s) => s.name), ...game.alerts.map((a) => a.take)]
       .join(' ')
-      .toLowerCase()
-      .includes(q);
+      .toLowerCase();
+    return hay.includes(q);
   });
 }
 
 function sortGames(games) {
   const copy = games.slice();
-  if (state.sort === 'alerts') copy.sort((a, b) => b.total - a.total || b.lastTs.localeCompare(a.lastTs));
+  const startOf = (game) => (Number.isFinite(game.startMs) ? game.startMs : Number.POSITIVE_INFINITY);
+  if (state.sort === 'alerts') copy.sort((a, b) => b.total - a.total || startOf(a) - startOf(b));
   else if (state.sort === 'lean') copy.sort((a, b) => b.share - a.share || b.total - a.total);
   else if (state.sort === 'split') copy.sort((a, b) => Math.abs(0.5 - a.share) - Math.abs(0.5 - b.share) || b.total - a.total);
-  else copy.sort((a, b) => b.lastTs.localeCompare(a.lastTs));
+  else copy.sort((a, b) => startOf(a) - startOf(b) || b.lastTs.localeCompare(a.lastTs));
   return copy;
 }
 
 function renderSports() {
-  const sports = [...new Set(state.alerts.filter(inWindow).map((a) => a.sport).filter(Boolean))].sort();
+  const sports = [...new Set(boardGames().map((g) => g.sport).filter(Boolean))].sort();
   const chips = ['all', ...sports];
   els.sports.innerHTML = chips.map((sport) => {
     const label = sport === 'all' ? 'All sports' : sport;
@@ -195,9 +271,16 @@ function escapeHtml(value) {
     .replace(/"/g, '&quot;');
 }
 
+function statusPill(game) {
+  if (game.status === 'live') return '<span class="status-pill live">Live</span>';
+  if (game.status === 'ended') return '<span class="status-pill ended">Final</span>';
+  if (game.status === 'started') return '<span class="status-pill">Started</span>';
+  return '';
+}
+
 function render() {
   renderSports();
-  const games = sortGames(groupGames(visibleAlerts()));
+  const games = sortGames(visibleGames());
   const leans = games.filter((g) => g.total >= 3 && g.share >= 0.65).length;
   els.statGames.textContent = String(games.length);
   els.statAlerts.textContent = String(games.reduce((n, g) => n + g.total, 0));
@@ -209,11 +292,11 @@ function render() {
   if (backfill.state === 'running') {
     els.statusLine.textContent = `Live feed is loading history · ${backfill.fetched || 0} messages read · ${state.alerts.length} takes so far`;
   } else {
-    els.statusLine.textContent = `${games.length} game${games.length === 1 ? '' : 's'} in this view`;
+    els.statusLine.textContent = `${games.length} game${games.length === 1 ? '' : 's'} in the next 24 hours, including today’s live and finished games`;
   }
 
   if (!games.length) {
-    els.games.innerHTML = `<div class="empty">No take alerts match these filters.</div>`;
+    els.games.innerHTML = `<div class="empty">No games in the next 24 hours match these filters.</div>`;
     return;
   }
 
@@ -232,10 +315,10 @@ function render() {
     return `<article class="card" data-key="${escapeHtml(game.key)}">
       <div class="card-top">
         <div>
-          <span class="sport">${escapeHtml(game.sport)}</span>
+          <span class="sport">${escapeHtml(game.sport)}</span>${statusPill(game)}
           <h2 class="matchup">${escapeHtml(pretty(game.matchup))}</h2>
         </div>
-        <div class="when">${ago(game.lastTs)}</div>
+        <div class="when">${escapeHtml(whenLabel(game))}</div>
       </div>
       <div class="sides">
         ${sideHtml(left, !tied)}
@@ -292,14 +375,6 @@ els.search.addEventListener('input', () => {
 
 els.sort.addEventListener('change', () => {
   state.sort = els.sort.value;
-  render();
-});
-
-els.windowSeg.addEventListener('click', (event) => {
-  const btn = event.target.closest('button[data-window]');
-  if (!btn) return;
-  state.window = btn.dataset.window;
-  [...els.windowSeg.querySelectorAll('button')].forEach((b) => b.classList.toggle('on', b === btn));
   render();
 });
 
