@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Orderbook Takes</title>
+  <meta name="color-scheme" content="dark">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="page">
+    <header class="hero">
+      <div>
+        <p class="eyebrow">4casters order book</p>
+        <h1>Take counts by game</h1>
+        <p class="lede">Every Discord alert, rolled up so you can see how often the feed says take each side.</p>
+      </div>
+      <div class="hero-status">
+        <span id="liveBadge" class="live-badge" data-state="loading">Connecting</span>
+        <p id="updatedAt" class="updated">Waiting for the live feed</p>
+      </div>
+    </header>
+
+    <section class="stats" aria-label="Summary">
+      <article class="stat">
+        <span>Games</span>
+        <strong id="statGames">—</strong>
+      </article>
+      <article class="stat">
+        <span>Take alerts</span>
+        <strong id="statAlerts">—</strong>
+      </article>
+      <article class="stat">
+        <span>Clear leans</span>
+        <strong id="statLeans">—</strong>
+      </article>
+      <article class="stat">
+        <span>Last alert</span>
+        <strong id="statLast">—</strong>
+      </article>
+    </section>
+
+    <section class="controls" aria-label="Filters">
+      <label class="search">
+        <span class="sr-only">Search games</span>
+        <input id="search" type="search" placeholder="Search a team or game" autocomplete="off">
+      </label>
+      <div class="seg" id="windowSeg" role="tablist" aria-label="Time window">
+        <button type="button" data-window="today">Today</button>
+        <button type="button" data-window="6h">6 hours</button>
+        <button type="button" data-window="24h" class="on">24 hours</button>
+        <button type="button" data-window="all">All alerts</button>
+      </div>
+      <label class="sort">
+        Sort
+        <select id="sort">
+          <option value="recent">Most recent</option>
+          <option value="alerts">Most alerts</option>
+          <option value="lean">Strongest lean</option>
+          <option value="split">Closest split</option>
+        </select>
+      </label>
+    </section>
+
+    <div id="sports" class="sports" aria-label="Sports"></div>
+    <p id="statusLine" class="status-line">Loading takes…</p>
+    <main id="games" class="games"></main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
