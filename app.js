@@ -321,8 +321,8 @@ function cardHtml(game) {
     </div>
     <p class="lean">${leanText}</p>
     <div class="card-foot">
-      ${game.url ? `<a href="${escapeHtml(game.url)}" target="_blank" rel="noopener">Open on 4casters</a>` : '<span></span>'}
       <button type="button" class="more">Recent alerts</button>
+      ${game.url ? `<a href="${escapeHtml(game.url)}" target="_blank" rel="noopener">Open on 4casters</a>` : '<span></span>'}
     </div>
     <div class="recent">${recent}</div>
   </article>`;
