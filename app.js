@@ -98,8 +98,8 @@ function inBoard(game) {
 }
 
 function whenLabel(game) {
-  if (game.status === 'live') return 'Live now';
-  if (game.status === 'ended') return 'Finished today';
+  if (game.phase === 'finished' || game.status === 'ended') return 'Finished';
+  if (game.phase === 'live' || game.status === 'live') return 'Live now';
   if (!Number.isFinite(game.startMs)) return ago(game.lastTs);
   const diff = game.startMs - Date.now();
   if (diff <= 0) return 'Started today';
@@ -257,18 +257,92 @@ function escapeHtml(value) {
 }
 
 function statusPill(game) {
+  if (game.phase === 'finished') return '<span class="status-pill ended">Final</span>';
+  if (game.phase === 'live') return '<span class="status-pill live">Live</span>';
   if (game.status === 'live') return '<span class="status-pill live">Live</span>';
   if (game.status === 'ended') return '<span class="status-pill ended">Final</span>';
   if (game.status === 'started') return '<span class="status-pill">Started</span>';
   return '';
 }
 
+function gamePhase(game) {
+  const now = Date.now();
+  if (game.status === 'ended') return 'finished';
+  if (!Number.isFinite(game.startMs) || game.startMs > now) return 'incoming';
+  const hours = {
+    NBA: 3,
+    NCAAB: 2.75,
+    WNBA: 2.75,
+    NFL: 3.75,
+    NCAAF: 3.75,
+    NHL: 3,
+    MLB: 3.75,
+    SOCCER: 2.25,
+    MLS: 2.25,
+    UFC: 5,
+    BOXING: 4,
+    ATP: 3.5,
+    WTA: 3.5,
+    TENNIS: 3.5,
+  };
+  const span = (hours[game.sport] || 3) * 3600000;
+  if (now - game.startMs > span) return 'finished';
+  return 'live';
+}
+
+function cardHtml(game) {
+  const left = game.sides[0];
+  const right = game.sides[1];
+  const leftPct = game.total ? Math.round((left.count / game.total) * 100) : 0;
+  const rightPct = game.total && right ? Math.round((right.count / game.total) * 100) : 0;
+  const tied = left && right && left.count === right.count;
+  const leanText = tied
+    ? `Split evenly at <strong>${left.count}</strong> each`
+    : `Leaning <strong>take ${escapeHtml(left.name)}</strong> · ${left.count} of ${game.total}`;
+  const recent = game.alerts.slice().sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, 8).map((a) => (
+    `<div><span><b>Take ${escapeHtml(a.take)}</b> · ${escapeHtml(a.market || a.kind)}</span><span>${ago(a.ts)}</span></div>`
+  )).join('');
+  const sport = String(game.sport || 'SPORT').replace(/[^A-Z0-9]/gi, '');
+  return `<article class="card${game.phase === 'finished' ? ' finished' : ''}" data-key="${escapeHtml(game.key)}" data-sport="${escapeHtml(sport)}">
+    <div class="card-top">
+      <div>
+        <span class="sport">${escapeHtml(game.sport)}</span>${statusPill(game)}
+        <h2 class="matchup">${escapeHtml(pretty(game.matchup))}</h2>
+      </div>
+      <div class="when">${escapeHtml(whenLabel(game))}</div>
+    </div>
+    <div class="sides">
+      ${sideHtml(left, !tied)}
+      ${sideHtml(right, false)}
+    </div>
+    <div class="bar" aria-hidden="true">
+      <span class="a" style="width:${leftPct}%"></span>
+      <span class="b" style="width:${rightPct}%"></span>
+    </div>
+    <p class="lean">${leanText}</p>
+    <div class="card-foot">
+      ${game.url ? `<a href="${escapeHtml(game.url)}" target="_blank" rel="noopener">Open on 4casters</a>` : '<span></span>'}
+      <button type="button" class="more">Recent alerts</button>
+    </div>
+    <div class="recent">${recent}</div>
+  </article>`;
+}
+
+function sectionHtml(title, note, games, finished) {
+  if (!games.length) return '';
+  return `<div class="section-head${finished ? ' finished' : ''}"><h2>${title}</h2><span>${note}</span></div>${games.map(cardHtml).join('')}`;
+}
+
 function render() {
   renderSports();
-  const games = sortGames(visibleGames());
-  const leans = games.filter((g) => g.total >= 3 && g.share >= 0.65).length;
-  els.statGames.textContent = String(games.length);
-  els.statAlerts.textContent = String(games.reduce((n, g) => n + g.total, 0));
+  const games = visibleGames().map((game) => ({ ...game, phase: gamePhase(game) }));
+  const incoming = sortGames(games.filter((game) => game.phase === 'incoming'));
+  const live = sortGames(games.filter((game) => game.phase === 'live'));
+  const finished = sortGames(games.filter((game) => game.phase === 'finished'));
+  const ordered = incoming.concat(live, finished);
+  const leans = ordered.filter((g) => g.phase !== 'finished' && g.total >= 3 && g.share >= 0.65).length;
+  els.statGames.textContent = String(ordered.length);
+  els.statAlerts.textContent = String(ordered.reduce((n, g) => n + g.total, 0));
   els.statLeans.textContent = String(leans);
   const last = state.alerts.reduce((best, a) => (!best || a.ts > best ? a.ts : best), '');
   els.statLast.textContent = last ? ago(last) : '—';
@@ -277,50 +351,19 @@ function render() {
   if (backfill.state === 'running') {
     els.statusLine.textContent = `Live feed is loading history · ${backfill.fetched || 0} messages read · ${state.alerts.length} takes so far`;
   } else {
-    els.statusLine.textContent = `${games.length} game${games.length === 1 ? '' : 's'} in the next 24 hours, including today’s live and finished games`;
+    els.statusLine.textContent = `${incoming.length} incoming · ${live.length} live · ${finished.length} finished`;
   }
 
-  if (!games.length) {
+  if (!ordered.length) {
     els.games.innerHTML = `<div class="empty">No games in the next 24 hours match these filters.</div>`;
     return;
   }
 
-  els.games.innerHTML = games.map((game) => {
-    const left = game.sides[0];
-    const right = game.sides[1];
-    const leftPct = game.total ? Math.round((left.count / game.total) * 100) : 0;
-    const rightPct = game.total && right ? Math.round((right.count / game.total) * 100) : 0;
-    const tied = left && right && left.count === right.count;
-    const leanText = tied
-      ? `Split evenly at <strong>${left.count}</strong> each`
-      : `Leaning <strong>take ${escapeHtml(left.name)}</strong> · ${left.count} of ${game.total}`;
-    const recent = game.alerts.slice().sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, 8).map((a) => (
-      `<div><span><b>Take ${escapeHtml(a.take)}</b> · ${escapeHtml(a.market || a.kind)}</span><span>${ago(a.ts)}</span></div>`
-    )).join('');
-    return `<article class="card" data-key="${escapeHtml(game.key)}">
-      <div class="card-top">
-        <div>
-          <span class="sport">${escapeHtml(game.sport)}</span>${statusPill(game)}
-          <h2 class="matchup">${escapeHtml(pretty(game.matchup))}</h2>
-        </div>
-        <div class="when">${escapeHtml(whenLabel(game))}</div>
-      </div>
-      <div class="sides">
-        ${sideHtml(left, !tied)}
-        ${sideHtml(right, false)}
-      </div>
-      <div class="bar" aria-hidden="true">
-        <span class="a" style="width:${leftPct}%"></span>
-        <span class="b" style="width:${rightPct}%"></span>
-      </div>
-      <p class="lean">${leanText}</p>
-      <div class="card-foot">
-        ${game.url ? `<a href="${escapeHtml(game.url)}" target="_blank" rel="noopener">Open on 4casters</a>` : '<span></span>'}
-        <button type="button" class="more">Recent alerts</button>
-      </div>
-      <div class="recent">${recent}</div>
-    </article>`;
-  }).join('');
+  els.games.innerHTML = [
+    sectionHtml('Incoming picks', `${incoming.length} still to start`, incoming, false),
+    sectionHtml('Live now', `${live.length} in progress`, live, false),
+    sectionHtml('Finished games', `${finished.length} already played`, finished, true),
+  ].join('');
 }
 
 function setLive(stateName, label) {
