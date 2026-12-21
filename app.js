@@ -294,14 +294,14 @@ function nameOverlap(a, b) {
 function matchupHtml(game) {
   const title = pretty(game.matchup);
   const halves = title.split(/\s+vs\s+/);
-  const odds = favoriteOf(game);
-  if (halves.length !== 2 || !odds) return escapeHtml(title);
+  if (halves.length !== 2) return escapeHtml(title);
   const [a, b] = halves;
-  const aFav = nameOverlap(odds.fav, a) + nameOverlap(odds.dog, b);
-  const bFav = nameOverlap(odds.fav, b) + nameOverlap(odds.dog, a);
-  if (aFav === bFav) return escapeHtml(title);
+  const odds = favoriteOf(game);
+  const aFav = odds ? nameOverlap(odds.fav, a) + nameOverlap(odds.dog, b) : 0;
+  const bFav = odds ? nameOverlap(odds.fav, b) + nameOverlap(odds.dog, a) : 0;
+  if (aFav === bFav) return `${escapeHtml(a)}<br>vs ${escapeHtml(b)}`;
   const tag = (fav) => `<span class="odds-tag ${fav ? 'fav' : 'dog'}">(${escapeHtml(fav ? odds.favLabel : odds.dogLabel)})</span>`;
-  return `${escapeHtml(a)} ${tag(aFav > bFav)} vs ${escapeHtml(b)} ${tag(bFav > aFav)}`;
+  return `${escapeHtml(a)} ${tag(aFav > bFav)}<br>vs ${escapeHtml(b)} ${tag(bFav > aFav)}`;
 }
 
 function leanHtml(game) {
