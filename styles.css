@@ -382,6 +382,48 @@ h1 {
 
 .side .label { display: none; }
 
+.pre-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.pre-pill {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 6px;
+  background: var(--bg-2);
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+  padding: 2px 8px;
+  min-width: 0;
+  color: var(--muted);
+}
+
+.pre-pill.locked { border-style: solid; }
+
+.pre-label {
+  grid-column: 1 / -1;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pre-count {
+  grid-column: 2;
+  grid-row: 2;
+  font-size: 14px;
+  line-height: 1.1;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.pre-note { grid-column: 1; grid-row: 2; font-size: 9.5px; }
+
 .side .name {
   font-size: 12px;
   font-weight: 800;

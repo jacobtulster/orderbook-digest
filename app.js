@@ -1,4 +1,5 @@
 const FEED = 'https://orderbook-pings.fly.dev';
+const PRE_START_MS = 60 * 60000;
 
 const state = {
   alerts: [],
@@ -163,6 +164,8 @@ function groupGames(alerts) {
   }
 
   return [...map.values()].map((game) => {
+    const timing = gameTiming(game.alerts);
+    const preCutoff = Number.isFinite(timing.startMs) ? timing.startMs - PRE_START_MS : null;
     const labels = game.rawSides.map((row) => row.label);
     for (const row of game.rawSides) {
       const label = canonicalName(row.label, labels);
@@ -174,12 +177,14 @@ function groupGames(alerts) {
           moneyline: 0,
           spread: 0,
           other: 0,
+          preCount: 0,
           lastTake: '',
         });
       }
       if (!row.takeAlert) continue;
       const side = game.sides.get(id);
       side.count += 1;
+      if (preCutoff != null && Date.parse(row.takeAlert.ts) <= preCutoff) side.preCount += 1;
       side.name = label;
       side.lastTake = row.takeAlert.take;
       if (row.takeAlert.kind === 'moneyline') side.moneyline += 1;
@@ -191,8 +196,7 @@ function groupGames(alerts) {
     const top = sides[0] || { count: 0, name: '' };
     const second = sides[1] || { count: 0, name: '' };
     const share = total ? top.count / total : 0;
-    const timing = gameTiming(game.alerts);
-    return { ...game, sides, total, top, second, share, ...timing };
+    return { ...game, sides, total, top, second, share, preCutoff, ...timing };
   });
 }
 
@@ -250,6 +254,27 @@ function sideHtml(side, lead) {
 
 function money(n) {
   return `$${Math.round(Number(n) || 0).toLocaleString('en-US')}`;
+}
+
+function clockTime(ms) {
+  return new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }).format(new Date(ms));
+}
+
+function preHtml(game, side) {
+  const locked = game.preCutoff != null && Date.now() >= game.preCutoff;
+  let value = '—';
+  let note = 'No start time';
+  if (locked) {
+    value = String(side ? side.preCount : 0);
+    note = `at ${clockTime(game.preCutoff)}`;
+  } else if (game.preCutoff != null) {
+    note = `locks ${clockTime(game.preCutoff)}`;
+  }
+  return `<div class="pre-pill${locked ? ' locked' : ''}">
+    <span class="pre-label">60 mins before game</span>
+    <span class="pre-count">${value}</span>
+    <span class="pre-note">${note}</span>
+  </div>`;
 }
 
 function escapeHtml(value) {
@@ -321,6 +346,10 @@ function cardHtml(game) {
     <div class="sides">
       ${sideHtml(left, !tied)}
       ${sideHtml(right, false)}
+    </div>
+    <div class="pre-sides">
+      ${preHtml(game, left)}
+      ${preHtml(game, right)}
     </div>
     <div class="bar" aria-hidden="true">
       <span class="a" style="width:${leftPct}%"></span>
