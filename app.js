@@ -304,6 +304,19 @@ function matchupHtml(game) {
   return `${escapeHtml(a)} ${tag(aFav > bFav)} vs ${escapeHtml(b)} ${tag(bFav > aFav)}`;
 }
 
+function leanHtml(game) {
+  const [top, next] = game.sides;
+  if (!top || !top.count || (next && next.count === top.count)) return '';
+  const odds = favoriteOf(game);
+  if (!odds) return '';
+  const fav = nameOverlap(odds.fav, top.name);
+  const dog = nameOverlap(odds.dog, top.name);
+  if (fav === dog) return '';
+  return fav > dog
+    ? '<div class="lean-tag fav">FAV Lean</div>'
+    : '<div class="lean-tag dog">DOG Lean</div>';
+}
+
 function clockTime(ms) {
   return new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }).format(new Date(ms));
 }
@@ -382,7 +395,7 @@ function cardHtml(game) {
         <span class="sport">${escapeHtml(game.sport)}</span>${statusPill(game)}
         <h2 class="matchup">${matchupHtml(game)}</h2>
       </div>
-      <div class="when">${escapeHtml(whenLabel(game))}</div>
+      <div class="when">${escapeHtml(whenLabel(game))}${leanHtml(game)}</div>
     </div>
     <div class="sides">
       ${sideHtml(left, !tied)}
