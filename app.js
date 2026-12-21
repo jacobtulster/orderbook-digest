@@ -248,6 +248,10 @@ function sideHtml(side, lead) {
   </div>`;
 }
 
+function money(n) {
+  return `$${Math.round(Number(n) || 0).toLocaleString('en-US')}`;
+}
+
 function escapeHtml(value) {
   return String(value || '')
     .replace(/&/g, '&amp;')
@@ -299,9 +303,12 @@ function cardHtml(game) {
   const leanText = tied
     ? `Split evenly at <strong>${left.count}</strong> each`
     : `Leaning <strong>take ${escapeHtml(left.name)}</strong> · ${left.count} of ${game.total}`;
-  const recent = game.alerts.slice().sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, 8).map((a) => (
-    `<div><span><b>Take ${escapeHtml(a.take)}</b> · ${escapeHtml(a.market || a.kind)}</span><span>${ago(a.ts)}</span></div>`
-  )).join('');
+  const recent = game.alerts.slice().sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, 8).map((a) => {
+    const sizes = a.heavySize != null
+      ? `<span class="sizes">${escapeHtml(a.opponent || 'Heavy')} <b>${money(a.heavySize)}</b> vs ${escapeHtml(a.team || 'Thin')} <b>${a.thinSize ? money(a.thinSize) : 'EMPTY'}</b></span>`
+      : '';
+    return `<div class="alert-row"><div><span><b>Take ${escapeHtml(a.take)}</b> · ${escapeHtml(a.market || a.kind)}</span><span>${ago(a.ts)}</span></div>${sizes}</div>`;
+  }).join('');
   const sport = String(game.sport || 'SPORT').replace(/[^A-Z0-9]/gi, '');
   return `<article class="card${game.phase === 'finished' ? ' finished' : ''}" data-key="${escapeHtml(game.key)}" data-sport="${escapeHtml(sport)}">
     <div class="card-top">

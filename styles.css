@@ -461,13 +461,20 @@ h1 {
 
 .card.open .recent { display: grid; gap: 3px; }
 
-.recent div {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
+.recent .alert-row {
+  display: grid;
+  gap: 1px;
   font-size: 11px;
   color: var(--muted);
 }
+
+.recent .alert-row > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.recent .sizes { font-size: 10.5px; }
 
 .recent b { color: var(--text); font-weight: 700; }
 
