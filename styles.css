@@ -382,7 +382,9 @@ h1 {
 
 .side .label { display: none; }
 
-.odds-tag { font-size: 0.8em; font-weight: 700; color: var(--muted); }
+.odds-tag { font-size: 0.8em; font-weight: 700; }
+.odds-tag.fav { color: #1fd1ff; text-shadow: 0 0 6px rgba(31, 209, 255, 0.55); }
+.odds-tag.dog { color: #ff9f1c; text-shadow: 0 0 6px rgba(255, 159, 28, 0.55); }
 
 .side .name {
   font-size: 12px;
