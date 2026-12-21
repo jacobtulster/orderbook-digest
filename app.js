@@ -312,9 +312,8 @@ function leanHtml(game) {
   const fav = nameOverlap(odds.fav, top.name);
   const dog = nameOverlap(odds.dog, top.name);
   if (fav === dog) return '';
-  return fav > dog
-    ? '<div class="lean-tag fav">FAV Lean</div>'
-    : '<div class="lean-tag dog">DOG Lean</div>';
+  const kind = fav > dog ? 'fav' : 'dog';
+  return `<div class="lean-tag ${kind}">${escapeHtml(top.name)} <span class="lean-kind">${kind.toUpperCase()} Lean</span></div>`;
 }
 
 function clockTime(ms) {
