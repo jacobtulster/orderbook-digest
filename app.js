@@ -256,6 +256,47 @@ function money(n) {
   return `$${Math.round(Number(n) || 0).toLocaleString('en-US')}`;
 }
 
+function impliedProb(american) {
+  const n = Number(american);
+  if (!Number.isFinite(n) || n === 0) return null;
+  return n < 0 ? -n / (-n + 100) : 100 / (n + 100);
+}
+
+function favoriteOf(game) {
+  const ordered = game.alerts.slice().sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
+  for (const a of ordered) {
+    if (!a.team || !a.opponent) continue;
+    const line = String(a.take || '').match(/([+-])\d+(?:\.\d+)?$/);
+    if (a.kind === 'spread' && line) {
+      return line[1] === '-' ? { fav: a.team, dog: a.opponent } : { fav: a.opponent, dog: a.team };
+    }
+    const takeP = impliedProb(a.thinOdds);
+    const oppP = impliedProb(a.heavyOdds);
+    if (a.kind === 'moneyline' && takeP != null && oppP != null && takeP !== oppP) {
+      return takeP > oppP ? { fav: a.team, dog: a.opponent } : { fav: a.opponent, dog: a.team };
+    }
+  }
+  return null;
+}
+
+function nameOverlap(a, b) {
+  const words = new Set(String(a).toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1));
+  return String(b).toLowerCase().split(/[^a-z0-9]+/).filter((w) => words.has(w)).length;
+}
+
+function matchupHtml(game) {
+  const title = pretty(game.matchup);
+  const halves = title.split(/\s+vs\s+/);
+  const odds = favoriteOf(game);
+  if (halves.length !== 2 || !odds) return escapeHtml(title);
+  const [a, b] = halves;
+  const aFav = nameOverlap(odds.fav, a) + nameOverlap(odds.dog, b);
+  const bFav = nameOverlap(odds.fav, b) + nameOverlap(odds.dog, a);
+  if (aFav === bFav) return escapeHtml(title);
+  const tag = (fav) => `<span class="odds-tag ${fav ? 'fav' : 'dog'}">(${fav ? 'fav' : 'dog'})</span>`;
+  return `${escapeHtml(a)} ${tag(aFav > bFav)} vs ${escapeHtml(b)} ${tag(bFav > aFav)}`;
+}
+
 function clockTime(ms) {
   return new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }).format(new Date(ms));
 }
@@ -332,7 +373,7 @@ function cardHtml(game) {
     <div class="card-top">
       <div>
         <span class="sport">${escapeHtml(game.sport)}</span>${statusPill(game)}
-        <h2 class="matchup">${escapeHtml(pretty(game.matchup))}</h2>
+        <h2 class="matchup">${matchupHtml(game)}</h2>
       </div>
       <div class="when">${escapeHtml(whenLabel(game))}</div>
     </div>

@@ -382,6 +382,8 @@ h1 {
 
 .side .label { display: none; }
 
+.odds-tag { font-size: 0.8em; font-weight: 700; color: var(--muted); }
+
 .side .name {
   font-size: 12px;
   font-weight: 800;
