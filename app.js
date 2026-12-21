@@ -266,14 +266,21 @@ function favoriteOf(game) {
   const ordered = game.alerts.slice().sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
   for (const a of ordered) {
     if (!a.team || !a.opponent) continue;
-    const line = String(a.take || '').match(/([+-])\d+(?:\.\d+)?$/);
+    const line = String(a.take || '').match(/([+-])(\d+(?:\.\d+)?)$/);
     if (a.kind === 'spread' && line) {
-      return line[1] === '-' ? { fav: a.team, dog: a.opponent } : { fav: a.opponent, dog: a.team };
+      const fav = `-${line[2]} fav`;
+      const dog = `+${line[2]} dog`;
+      return line[1] === '-'
+        ? { fav: a.team, dog: a.opponent, favLabel: fav, dogLabel: dog }
+        : { fav: a.opponent, dog: a.team, favLabel: fav, dogLabel: dog };
     }
     const takeP = impliedProb(a.thinOdds);
     const oppP = impliedProb(a.heavyOdds);
     if (a.kind === 'moneyline' && takeP != null && oppP != null && takeP !== oppP) {
-      return takeP > oppP ? { fav: a.team, dog: a.opponent } : { fav: a.opponent, dog: a.team };
+      const price = (n) => (n > 0 ? `+${n}` : String(n));
+      return takeP > oppP
+        ? { fav: a.team, dog: a.opponent, favLabel: `${price(a.thinOdds)} fav`, dogLabel: `${price(a.heavyOdds)} dog` }
+        : { fav: a.opponent, dog: a.team, favLabel: `${price(a.heavyOdds)} fav`, dogLabel: `${price(a.thinOdds)} dog` };
     }
   }
   return null;
@@ -293,7 +300,7 @@ function matchupHtml(game) {
   const aFav = nameOverlap(odds.fav, a) + nameOverlap(odds.dog, b);
   const bFav = nameOverlap(odds.fav, b) + nameOverlap(odds.dog, a);
   if (aFav === bFav) return escapeHtml(title);
-  const tag = (fav) => `<span class="odds-tag ${fav ? 'fav' : 'dog'}">(${fav ? 'fav' : 'dog'})</span>`;
+  const tag = (fav) => `<span class="odds-tag ${fav ? 'fav' : 'dog'}">(${escapeHtml(fav ? odds.favLabel : odds.dogLabel)})</span>`;
   return `${escapeHtml(a)} ${tag(aFav > bFav)} vs ${escapeHtml(b)} ${tag(bFav > aFav)}`;
 }
 
