@@ -428,6 +428,11 @@ h1 {
   text-shadow: 0 0 6px rgba(57, 255, 20, 0.55);
 }
 
+.side.pre .meta.pending {
+  color: #ff2e4d;
+  text-shadow: 0 0 6px rgba(255, 46, 77, 0.6);
+}
+
 .bar {
   display: flex;
   height: 5px;

@@ -326,7 +326,9 @@ function preHtml(game, side, lead) {
   return `<div class="side pre${lead && locked ? ' lead' : ''}"${title}>
     <div class="name">${side ? escapeHtml(side.name) : 'Other side'}</div>
     <div class="count">${locked ? (side ? side.preCount : 0) : '—'}</div>
-    <div class="meta">1hr before</div>
+    ${game.preCutoff != null && !locked
+      ? '<div class="meta pending">Not 1hr before yet</div>'
+      : '<div class="meta">1hr before</div>'}
   </div>`;
 }
 
