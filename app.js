@@ -260,20 +260,13 @@ function clockTime(ms) {
   return new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }).format(new Date(ms));
 }
 
-function preHtml(game, side) {
+function preHtml(game, side, lead) {
   const locked = game.preCutoff != null && Date.now() >= game.preCutoff;
-  let value = '—';
-  let note = 'No start time';
-  if (locked) {
-    value = String(side ? side.preCount : 0);
-    note = `at ${clockTime(game.preCutoff)}`;
-  } else if (game.preCutoff != null) {
-    note = `locks ${clockTime(game.preCutoff)}`;
-  }
-  return `<div class="pre-pill${locked ? ' locked' : ''}">
-    <span class="pre-label">60 mins before game</span>
-    <span class="pre-count">${value}</span>
-    <span class="pre-note">${note}</span>
+  const title = game.preCutoff != null ? ` title="${locked ? 'Counted' : 'Locks'} at ${clockTime(game.preCutoff)}"` : '';
+  return `<div class="side pre${lead && locked ? ' lead' : ''}"${title}>
+    <div class="name">${side ? escapeHtml(side.name) : 'Other side'}</div>
+    <div class="count">${locked ? (side ? side.preCount : 0) : '—'}</div>
+    <div class="meta">1hr before</div>
   </div>`;
 }
 
@@ -347,9 +340,9 @@ function cardHtml(game) {
       ${sideHtml(left, !tied)}
       ${sideHtml(right, false)}
     </div>
-    <div class="pre-sides">
-      ${preHtml(game, left)}
-      ${preHtml(game, right)}
+    <div class="sides pre-sides">
+      ${preHtml(game, left, left && left.preCount > (right ? right.preCount : 0))}
+      ${preHtml(game, right, right && left && right.preCount > left.preCount)}
     </div>
     <div class="bar" aria-hidden="true">
       <span class="a" style="width:${leftPct}%"></span>
