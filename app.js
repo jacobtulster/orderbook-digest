@@ -167,6 +167,7 @@ function groupGames(alerts) {
     const timing = gameTiming(game.alerts);
     const preCutoff = Number.isFinite(timing.startMs) ? timing.startMs - PRE_START_MS : null;
     const labels = game.rawSides.map((row) => row.label);
+    let first = null;
     for (const row of game.rawSides) {
       const label = canonicalName(row.label, labels);
       const id = label.toLowerCase();
@@ -187,6 +188,7 @@ function groupGames(alerts) {
       if (preCutoff != null && Date.parse(row.takeAlert.ts) <= preCutoff) side.preCount += 1;
       side.name = label;
       side.lastTake = row.takeAlert.take;
+      if (!first || String(row.takeAlert.ts) < String(first.ts)) first = { name: label, take: row.takeAlert.take, ts: row.takeAlert.ts };
       if (row.takeAlert.kind === 'moneyline') side.moneyline += 1;
       else if (row.takeAlert.kind === 'spread') side.spread += 1;
       else side.other += 1;
@@ -196,7 +198,7 @@ function groupGames(alerts) {
     const top = sides[0] || { count: 0, name: '' };
     const second = sides[1] || { count: 0, name: '' };
     const share = total ? top.count / total : 0;
-    return { ...game, sides, total, top, second, share, preCutoff, ...timing };
+    return { ...game, sides, total, top, second, share, preCutoff, first, ...timing };
   });
 }
 
@@ -446,6 +448,7 @@ function cardHtml(game) {
       <span class="b" style="width:${rightPct}%"></span>
     </div>
     <p class="lean">${leanText}</p>
+    ${game.first ? `<p class="first-take" title="${escapeHtml(new Date(game.first.ts).toLocaleString())}">First take order: <strong>take ${escapeHtml(game.first.take)}</strong> · ${clockTime(Date.parse(game.first.ts))}</p>` : ''}
     <div class="card-foot">
       <button type="button" class="more">Recent alerts</button>
       ${game.url ? `<a href="${escapeHtml(game.url)}" target="_blank" rel="noopener">Open on 4casters</a>` : '<span></span>'}

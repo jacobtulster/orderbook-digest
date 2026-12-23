@@ -464,7 +464,7 @@ h1 {
 .bar .a { background: var(--left); }
 .bar .b { background: var(--right); }
 
-.lean {
+.lean, .first-take {
   margin: 0;
   font-size: 11px;
   color: var(--muted);
@@ -473,7 +473,8 @@ h1 {
   text-overflow: ellipsis;
 }
 
-.lean strong { color: var(--text); }
+.lean strong, .first-take strong { color: var(--text); }
+.first-take { margin-top: -4px; }
 
 .card-foot {
   display: flex;
