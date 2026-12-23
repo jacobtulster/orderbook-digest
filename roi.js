@@ -27,6 +27,7 @@
   };
 
   const $ = (id) => document.getElementById(id);
+  const fitQuery = window.matchMedia('(min-width: 801px) and (min-height: 520px)');
   const els = {
     view: $('roiView'),
     strategy: $('roiStrategy'),
@@ -308,7 +309,7 @@
         <b class="${tone(b.pnl)}">${signed(b.pnl)}u</b></div>`;
     }).join('');
 
-    els.side.innerHTML = `
+    els.side.innerHTML = `<div class="side-col">
       <section class="panel headline">
         <span class="mini-label">${esc(STRATEGIES[roi.strategy].label)} ROI</span>
         <strong class="big ${tone(all.units)}">${pct(all.roi)}</strong>
@@ -320,21 +321,30 @@
         <p class="verdict">${verdict(fav, dog, 'Favs', 'Dogs')}</p>
       </section>
       <section class="panel">
-        <h3>By alert gap</h3>
-        <p class="panel-sub">How far ahead the tailed side was. A 4–0 game and a 60–56 game both count as a gap of 4.</p>
-        <div class="rows">${gapRows}</div>
-      </section>
-      <section class="panel">
         <h3>1hr freeze vs Game time</h3>
         <div class="duo">${statBlock('1hr freeze', pre, pre.units > tip.units && pre.n ? 'lead' : '')}${statBlock('Game time', tip, tip.units > pre.units && tip.n ? 'lead' : '')}</div>
         <p class="verdict">${verdict(pre, tip, '1hr freeze', 'Game time')}</p>
       </section>
+    </div><div class="side-col">
+      <section class="panel">
+        <h3>By alert gap <span class="panel-sub">leader's lead · 4–0 and 60–56 both = 4</span></h3>
+        <div class="rows">${gapRows}</div>
+      </section>
       ${sportRows ? `<section class="panel"><h3>By sport</h3><div class="rows">${sportRows}</div></section>` : ''}
-      ${recent ? `<section class="panel"><h3>Latest results</h3><div class="rows">${recent}</div></section>` : ''}`;
+      ${recent ? `<section class="panel recent-panel"><h3>Latest results</h3><div class="rows recent-rows">${recent}</div></section>` : ''}
+    </div>`;
+    fitRecent();
+  }
+
+  function fitRecent() {
+    const list = els.side.querySelector('.recent-rows');
+    if (!list || !document.body.classList.contains('roi-fit')) return;
+    while (list.children.length > 1 && list.scrollHeight > list.clientHeight + 1) list.lastElementChild.remove();
   }
 
   function render() {
     if (!els.view || els.view.hidden) return;
+    document.body.classList.toggle('roi-fit', fitQuery.matches);
     renderControls();
     if (roi.error && !roi.games.length) {
       els.chart.innerHTML = `<div class="roi-empty">${esc(roi.error)}</div>`;
@@ -472,6 +482,7 @@
     const tab = location.hash === '#roi' ? 'roi' : 'board';
     $('boardView').hidden = tab !== 'board';
     els.view.hidden = tab !== 'roi';
+    document.body.classList.toggle('roi-mode', tab === 'roi');
     for (const link of document.querySelectorAll('.tab')) {
       const on = link.dataset.tab === tab;
       link.classList.toggle('on', on);

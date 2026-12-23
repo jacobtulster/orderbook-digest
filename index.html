@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=24">
+  <link rel="stylesheet" href="styles.css?v=25">
 </head>
 <body>
   <div class="page">
@@ -18,16 +18,15 @@
         <h1>Take counts by game</h1>
         <p class="lede">Games in the next 24 hours, plus today’s live and finished games, counted by how often the feed says take each side.</p>
       </div>
+      <nav class="tabs" aria-label="Views">
+        <a href="#board" class="tab" data-tab="board">Board</a>
+        <a href="#roi" class="tab" data-tab="roi">ROI</a>
+      </nav>
       <div class="hero-status">
         <span id="liveBadge" class="live-badge" data-state="loading">Connecting</span>
         <p id="updatedAt" class="updated">Waiting for the live feed</p>
       </div>
     </header>
-
-    <nav class="tabs" aria-label="Views">
-      <a href="#board" class="tab" data-tab="board">Board</a>
-      <a href="#roi" class="tab" data-tab="roi">ROI</a>
-    </nav>
 
     <div id="boardView">
     <section class="stats" aria-label="Summary">
@@ -76,8 +75,8 @@
         <div id="roiStrategy" class="seg roi-seg" role="group" aria-label="Strategy"></div>
         <div id="roiGap" class="seg roi-seg" role="group" aria-label="Minimum alert gap"></div>
         <div id="roiRange" class="seg roi-seg" role="group" aria-label="Range"></div>
+        <div id="roiSports" class="sports roi-sports" aria-label="Sports"></div>
       </div>
-      <div id="roiSports" class="sports roi-sports" aria-label="Sports"></div>
       <p id="roiNote" class="roi-note"></p>
       <div class="roi-layout">
         <div class="roi-main">
@@ -90,6 +89,6 @@
   </div>
   <script src="app.js?v=18"></script>
   <script src="roi-core.js?v=1"></script>
-  <script src="roi.js?v=2"></script>
+  <script src="roi.js?v=3"></script>
 </body>
 </html>

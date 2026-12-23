@@ -518,7 +518,8 @@ h1 {
   display: inline-flex;
   gap: 4px;
   padding: 4px;
-  margin-bottom: 10px;
+  margin-right: auto;
+  margin-left: 16px;
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -736,7 +737,42 @@ h1 {
 .gap-row { grid-template-columns: 1fr 56px 64px 64px; }
 .gap-row > span:first-child { font-weight: 700; }
 .just-in { color: var(--good); font-weight: 800; }
-.panel-sub { margin: -4px 0 6px; color: var(--muted); font-size: 11px; }
+.panel-sub { margin-left: 6px; color: var(--muted); font-size: 10px; font-weight: 600; }
+.side-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.roi-controls .roi-sports { margin: 0; align-items: center; }
+
+/* Desktop ROI: everything on one screen, no page scroll. */
+body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
+.roi-mode.roi-fit .page { height: 100%; display: flex; flex-direction: column; }
+.roi-mode.roi-fit .hero { margin-bottom: 8px; flex: 0 0 auto; }
+.roi-mode.roi-fit .roi { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.roi-mode.roi-fit .roi-controls { margin-bottom: 6px; align-items: center; }
+.roi-mode.roi-fit .roi-seg button { padding: 5px 11px; font-size: 12px; }
+.roi-mode.roi-fit .roi-note { margin: 0 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
+.roi-mode.roi-fit .roi-layout {
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 560px);
+  align-items: stretch;
+  gap: 10px;
+}
+.roi-mode.roi-fit .roi-main { position: static; display: flex; flex-direction: column; min-height: 0; }
+.roi-mode.roi-fit .roi-chart { flex: 1; min-height: 0; height: auto; }
+.roi-mode.roi-fit .roi-side { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 0; }
+.roi-mode.roi-fit .side-col { min-height: 0; gap: 8px; }
+.roi-mode.roi-fit .panel { padding: 9px 10px; }
+.roi-mode.roi-fit .panel h3 { margin-bottom: 6px; font-size: 12px; }
+.roi-mode.roi-fit .headline .big { font-size: 32px; }
+.roi-mode.roi-fit .mini { padding: 7px 8px; }
+.roi-mode.roi-fit .mini strong { font-size: 18px; }
+.roi-mode.roi-fit .mini-sub { font-size: 11px; }
+.roi-mode.roi-fit .verdict { margin-top: 6px; font-size: 11px; }
+.roi-mode.roi-fit .row { padding: 5px 0; font-size: 11px; }
+.roi-mode.roi-fit .gap-row { grid-template-columns: 1fr 42px 52px 52px; gap: 6px; }
+.roi-mode.roi-fit .row:not(.gap-row):not(.recent-row) { grid-template-columns: 56px 1fr auto 52px; gap: 6px; }
+.roi-mode.roi-fit .recent-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.roi-mode.roi-fit .recent-rows { flex: 1; min-height: 0; overflow: hidden; }
+.roi-mode.roi-fit .pill { width: 20px; height: 20px; }
 .recent-pick { display: flex; flex-direction: column; min-width: 0; }
 .recent-pick b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .recent-pick small { color: var(--muted); font-size: 11px; }
@@ -789,7 +825,8 @@ h1 {
   .sides { grid-template-columns: 1fr; gap: 4px; }
   .side { padding: 4px 7px; }
   .side .meta { display: none; }
-  .tabs { display: flex; }
+  .hero { flex-wrap: wrap; }
+  .tabs { display: flex; order: 3; flex: 1 0 100%; margin: 0; }
   .tab { flex: 1; padding: 9px 12px; }
   .roi-controls { flex-direction: column; }
   .roi-seg button { flex: 1; padding: 9px 6px; }
