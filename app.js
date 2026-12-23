@@ -221,6 +221,10 @@ function sortGames(games) {
   const startOf = (game) => (Number.isFinite(game.startMs) ? game.startMs : Number.POSITIVE_INFINITY);
   if (state.sort === 'alerts') copy.sort((a, b) => b.total - a.total || startOf(a) - startOf(b));
   else if (state.sort === 'lean') copy.sort((a, b) => b.share - a.share || b.total - a.total);
+  else if (state.sort === 'edge') {
+    const edges = new Map(copy.map((g) => [g, edgeOf(g)?.est.value ?? Number.NEGATIVE_INFINITY]));
+    copy.sort((a, b) => edges.get(b) - edges.get(a) || startOf(a) - startOf(b));
+  }
   else if (state.sort === 'split') copy.sort((a, b) => Math.abs(0.5 - a.share) - Math.abs(0.5 - b.share) || b.total - a.total);
   else copy.sort((a, b) => startOf(a) - startOf(b) || b.lastTs.localeCompare(a.lastTs));
   return copy;
@@ -316,14 +320,14 @@ function leanHtml(game) {
   return `<div class="lean-tag ${kind}">${escapeHtml(top.name)} <span class="lean-kind">${kind.toUpperCase()} Lean</span></div>`;
 }
 
-function edgeHtml(game) {
-  if (!window.RoiEdge || !window.RoiEdge.ready()) return '';
+function edgeOf(game) {
+  if (!window.RoiEdge || !window.RoiEdge.ready()) return null;
   const [left, right] = game.sides;
-  if (!left) return '';
+  if (!left) return null;
   const locked = game.preCutoff != null && Date.now() >= game.preCutoff;
   const a = locked ? left.preCount : left.count;
   const b = right ? (locked ? right.preCount : right.count) : 0;
-  if (a === b) return '';
+  if (a === b) return null;
   const leader = a > b ? left : right;
   const odds = favoriteOf(game);
   let kind = null;
@@ -333,7 +337,13 @@ function edgeHtml(game) {
     if (fav !== dog) kind = fav > dog ? 'fav' : 'dog';
   }
   const est = window.RoiEdge.estimate({ strategy: 'pre', sport: game.sport, gap: Math.abs(a - b), kind });
-  if (!est) return '';
+  return est ? { est, leader, locked } : null;
+}
+
+function edgeHtml(game) {
+  const edge = edgeOf(game);
+  if (!edge) return '';
+  const { est, leader, locked } = edge;
   const fmt = (n) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n).toFixed(2)}u`;
   const tone = est.value > 0.005 ? 'up' : est.value < -0.005 ? 'down' : 'flat';
   const breakdown = est.parts.map((p) => `${p.label}: ${fmt(p.avg)}/bet (${p.n})`).join('\n');
