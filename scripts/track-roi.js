@@ -2,91 +2,14 @@
 
 const fs = require('fs');
 const path = require('path');
+const { BOARDS, overlap, codeMatch, scoreboardUrl, parseEvents, datesFor, resultFrom } = require('../roi-core');
 
 const FEED = process.env.FEED_URL || 'https://orderbook-pings.fly.dev';
 const OUT = path.join(__dirname, '..', 'roi', 'games.json');
 const PRE_START_MS = 60 * 60000;
-const GRADE_AFTER_MS = 2 * 3600000;
+const STALE_WARN_MS = 8 * 3600000;
 const GIVE_UP_MS = 4 * 24 * 3600000;
-
-const BOARDS = {
-  NBA: ['basketball/nba', ''],
-  WNBA: ['basketball/wnba', ''],
-  NCAAB: ['basketball/mens-college-basketball', '&groups=50&limit=400'],
-  NFL: ['football/nfl', ''],
-  NCAAF: ['football/college-football', '&groups=80&limit=400'],
-  NHL: ['hockey/nhl', ''],
-  MLB: ['baseball/mlb', ''],
-  SOCCER: ['soccer/all', '&limit=400'],
-};
-
-const ALIASES = [
-  [/\bnc greensboro\b/g, 'unc greensboro'],
-  [/\bcal irvine\b/g, 'uc irvine'],
-  [/\bul monroe\b/g, 'louisiana monroe'],
-  [/\bul lafayette\b/g, 'louisiana'],
-  [/\bmiami florida\b/g, 'miami'],
-  [/\bwisc milwaukee\b/g, 'milwaukee'],
-  [/\bwisc\b/g, 'wisconsin'],
-  [/\bst marys ca\b/g, 'saint marys'],
-  [/\bcs fullerton\b/g, 'cal state fullerton'],
-  [/\bcs northridge\b/g, 'cal state northridge'],
-  [/\bipfw\b/g, 'purdue fort wayne'],
-  [/\bnc wilmington\b/g, 'unc wilmington'],
-  [/\bcentral florida\b/g, 'ucf'],
-  [/\billinois chicago\b/g, 'uic'],
-  [/\bcal riverside\b/g, 'uc riverside'],
-  [/\bconnecticut\b/g, 'uconn'],
-  [/\bumkc\b/g, 'kansas city'],
-  [/\bse missouri state\b/g, 'southeast missouri state'],
-  [/^st\b/g, 'saint'],
-];
-
-const STOP = new Set([
-  'fc', 'cf', 'sc', 'afc', 'ac', 'as', 'ss', 'ud', 'cd', 'bk', 'fk', 'sk', 'club', 'the', 'de', 'la', 'vs', 'and',
-  'united', 'city', 'town', 'athletic', 'atletico', 'real', 'deportivo',
-]);
-
-function norm(s) {
-  let t = String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  t = t.replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
-  for (const [re, to] of ALIASES) t = t.replace(re, to);
-  return t;
-}
-
-function tokens(s, keepCommon) {
-  return norm(s).split(/\s+/).filter((w) => w && (keepCommon || !STOP.has(w)) && w.length > 1);
-}
-
-function overlap(a, b) {
-  const A = tokens(a);
-  const B = tokens(b);
-  if (!A.length || !B.length) return 0;
-  const shorter = A.length <= B.length ? A : B;
-  const longer = A.length <= B.length ? B : A;
-  let hit = 0;
-  for (const t of shorter) if (longer.some((u) => u === t || u.startsWith(t) || t.startsWith(u))) hit += 1;
-  return hit / shorter.length;
-}
-
-function sideMatch(name, other, shortName) {
-  const base = Math.max(overlap(name, other), overlap(name, shortName || ''), overlap(shortName || '', name));
-  if (base >= 0.66) return base;
-  const A = tokens(name);
-  const B = tokens(other).concat(tokens(shortName || ''));
-  const distinctive = A.filter((t) => t.length >= 5 && B.includes(t));
-  if (distinctive.length && A.some((t) => B.includes(t))) return 0.8;
-  return base;
-}
-
-function codeMatch(code, name) {
-  const c = String(code || '').toLowerCase().replace(/[^a-z]/g, '');
-  const words = tokens(name, true);
-  if (c.length < 2 || !words.length) return false;
-  if (words.some((w) => w.startsWith(c))) return true;
-  const initials = words.map((w) => w[0]).join('');
-  return initials === c || (c.length >= 3 && initials.startsWith(c));
-}
+const SPREAD_ONLY = new Set(['SOCCER']);
 
 function sidesOf(matchup) {
   const raw = String(matchup || '');
@@ -162,10 +85,12 @@ function finiteOrNull(n) {
   return n != null && Number.isFinite(v) && v !== 0 ? v : null;
 }
 
-function buildRecord(key, rows, now) {
+function buildRecord(key, rows) {
+  const sport = rows[0].sport || rows[0].league || '';
   const sides = sidesOf(rows[0].matchup);
   const startMs = startOf(rows);
-  if (!BOARDS[rows[0].sport] || !sides || !Number.isFinite(startMs) || startMs > now) return null;
+  if (!BOARDS[sport] || !sides || !Number.isFinite(startMs)) return null;
+  const spreadOnly = SPREAD_ONLY.has(sport);
   const cutoff = startMs - PRE_START_MS;
   const counts = { away: 0, home: 0 };
   const pre = { away: 0, home: 0 };
@@ -173,7 +98,7 @@ function buildRecord(key, rows, now) {
   const kinds = { spread: 0, moneyline: 0 };
   const tagged = [];
   for (const alert of rows) {
-    if (alert.kind !== 'spread' && alert.kind !== 'moneyline') continue;
+    if (alert.kind !== 'spread' && (spreadOnly || alert.kind !== 'moneyline')) continue;
     const side = sideOfAlert(alert, sides);
     if (!side) continue;
     counts[side] += 1;
@@ -194,7 +119,7 @@ function buildRecord(key, rows, now) {
   if (!closing) return null;
   const record = {
     key,
-    sport: rows[0].sport || rows[0].league || '',
+    sport,
     matchup: rows[0].matchup,
     url: rows.find((r) => r.url)?.url || '',
     start: new Date(startMs).toISOString(),
@@ -218,93 +143,36 @@ function buildRecord(key, rows, now) {
   return record;
 }
 
-function etDate(ms) {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).format(new Date(ms)).replace(/-/g, '');
-}
-
 const boardCache = new Map();
 
-async function espnBoard(sport, date) {
+function espnBoard(sport, date) {
   const cacheKey = `${sport}|${date}`;
-  if (boardCache.has(cacheKey)) return boardCache.get(cacheKey);
-  const [route, extra] = BOARDS[sport];
-  const load = fetch(`https://site.api.espn.com/apis/site/v2/sports/${route}/scoreboard?dates=${date}${extra}`)
-    .then((res) => (res.ok ? res.json() : { events: [] }))
-    .then((json) => (json.events || []).map((ev) => {
-      const comp = (ev.competitions || [])[0] || {};
-      const rows = comp.competitors || [];
-      const home = rows.find((c) => c.homeAway === 'home') || rows[0];
-      const away = rows.find((c) => c.homeAway === 'away') || rows[1];
-      const status = (comp.status && comp.status.type) || {};
-      const team = (c) => (c && c.team) || {};
-      return {
-        date: ev.date || comp.date,
-        completed: !!status.completed && status.state === 'post',
-        away: team(away).displayName || '',
-        home: team(home).displayName || '',
-        awayShort: team(away).shortDisplayName || team(away).abbreviation || '',
-        homeShort: team(home).shortDisplayName || team(home).abbreviation || '',
-        awayScore: away && away.score != null ? Number(away.score) : null,
-        homeScore: home && home.score != null ? Number(home.score) : null,
-      };
-    }))
-    .catch(() => []);
-  boardCache.set(cacheKey, load);
-  return load;
+  if (!boardCache.has(cacheKey)) {
+    boardCache.set(cacheKey, fetch(scoreboardUrl(sport, date))
+      .then((res) => {
+        if (!res.ok) throw new Error(`ESPN ${res.status}`);
+        return res.json();
+      })
+      .then(parseEvents)
+      .catch((err) => {
+        console.warn(`ESPN ${sport} ${date} failed: ${err.message}`);
+        return null;
+      }));
+  }
+  return boardCache.get(cacheKey);
 }
 
-async function findFinal(game) {
-  if (!BOARDS[game.sport]) return null;
-  const startMs = Date.parse(game.start);
-  const dates = [...new Set([etDate(startMs - 6 * 3600000), etDate(startMs), etDate(startMs + 6 * 3600000)])];
-  const pool = (await Promise.all(dates.map((d) => espnBoard(game.sport, d)))).flat();
-  let best = null;
-  for (const g of pool) {
-    const a1 = sideMatch(game.away, g.away, g.awayShort);
-    const h1 = sideMatch(game.home, g.home, g.homeShort);
-    const a2 = sideMatch(game.away, g.home, g.homeShort);
-    const h2 = sideMatch(game.home, g.away, g.awayShort);
-    const flipped = a2 + h2 > a1 + h1;
-    const pair = flipped ? [a2, h2] : [a1, h1];
-    if (Math.min(...pair) < 0.66) continue;
-    const hours = Math.abs(Date.parse(g.date) - startMs) / 3600000;
-    if (!(hours <= 18)) continue;
-    const rank = pair[0] + pair[1] - hours / 100;
-    if (!best || rank > best.rank) best = { g, flipped, rank };
-  }
-  if (!best || !best.g.completed) return null;
-  const { g, flipped } = best;
-  if (!Number.isFinite(g.awayScore) || !Number.isFinite(g.homeScore)) return null;
-  return {
-    score: flipped ? { away: g.homeScore, home: g.awayScore } : { away: g.awayScore, home: g.homeScore },
-    espn: `${g.away} ${g.awayScore} @ ${g.home} ${g.homeScore}`,
-  };
+async function findResult(game) {
+  const boards = await Promise.all(datesFor(Date.parse(game.start)).map((d) => espnBoard(game.sport, d)));
+  if (boards.some((b) => b == null)) return null;
+  return resultFrom(game, boards.flat());
 }
 
 function totalOf(counts) {
   return counts ? counts.away + counts.home : 0;
 }
 
-async function main() {
-  const now = Date.now();
-  const { games, before } = loadStore();
-
-  const res = await fetch(`${FEED}/digest`, { headers: { 'Accept-Encoding': 'gzip' } });
-  if (!res.ok) throw new Error(`Feed ${res.status}`);
-  const digest = await res.json();
-  if (digest.backfill && digest.backfill.state === 'ready') {
-    mergeAlerts(games, digest.alerts || [], now);
-  } else {
-    console.log('feed is still backfilling; skipping snapshot');
-  }
-
-  await gradePending(games, now);
-  saveStore(games, before, now);
-}
-
-function mergeAlerts(games, alerts, now) {
+function mergeAlerts(games, alerts) {
   const groups = new Map();
   for (const alert of alerts) {
     const key = alert.gameId || `${alert.sport}|${alert.matchup}`;
@@ -312,10 +180,11 @@ function mergeAlerts(games, alerts, now) {
     groups.get(key).push(alert);
   }
   for (const [key, rows] of groups) {
-    const record = buildRecord(key, rows, now);
+    const record = buildRecord(key, rows);
     if (!record) continue;
     const old = games.get(key);
     if (old && old.status !== 'pending') continue;
+    // The feed prunes at midnight ET; never let a thinner snapshot replace what we already have.
     if (old && totalOf(record.counts) < totalOf(old.counts)) continue;
     games.set(key, record);
   }
@@ -327,32 +196,52 @@ function loadStore() {
 }
 
 async function gradePending(games, now) {
-  for (const game of games.values()) {
-    if (game.status !== 'pending') continue;
-    const startMs = Date.parse(game.start);
-    if (now - startMs < GRADE_AFTER_MS) continue;
-    const final = await findFinal(game);
-    if (final) {
-      game.score = final.score;
-      game.espn = final.espn;
-      game.status = 'final';
-    } else if (now - startMs > GIVE_UP_MS) {
+  const due = [...games.values()].filter((g) => g.status === 'pending' && Date.parse(g.start) <= now);
+  await Promise.all(due.map(async (game) => {
+    const result = await findResult(game);
+    const age = now - Date.parse(game.start);
+    if (result) {
+      game.status = result.status;
+      game.espn = result.espn;
+      if (result.score) game.score = result.score;
+      console.log(`${result.status}: ${game.sport} ${game.matchup} -> ${result.espn}`);
+    } else if (age > GIVE_UP_MS) {
       game.status = 'void';
+      game.espn = 'no ESPN result found';
+      console.warn(`void (not found): ${game.sport} ${game.matchup}`);
+    } else if (age > STALE_WARN_MS) {
+      console.warn(`still pending ${Math.round(age / 3600000)}h after start: ${game.sport} ${game.matchup}`);
     }
-  }
+  }));
 }
 
 function saveStore(games, before, now) {
   const list = [...games.values()].sort((a, b) => a.start.localeCompare(b.start) || a.key.localeCompare(b.key));
   if (JSON.stringify(list) === before) {
     console.log('no changes');
-    return;
+    return false;
   }
   fs.mkdirSync(path.dirname(OUT), { recursive: true });
   const body = list.map((g) => JSON.stringify(g)).join(',\n');
   fs.writeFileSync(OUT, `{"updatedAt":"${new Date(now).toISOString()}","games":[\n${body}\n]}\n`);
   const counts = list.reduce((acc, g) => ({ ...acc, [g.status]: (acc[g.status] || 0) + 1 }), {});
   console.log('saved', list.length, counts);
+  return true;
+}
+
+async function main() {
+  const now = Date.now();
+  const { games, before } = loadStore();
+  const res = await fetch(`${FEED}/digest`, { headers: { 'Accept-Encoding': 'gzip' } });
+  if (!res.ok) throw new Error(`Feed ${res.status}`);
+  const digest = await res.json();
+  if (digest.backfill && digest.backfill.state === 'ready') {
+    mergeAlerts(games, digest.alerts || []);
+  } else {
+    console.log('feed is still backfilling; skipping snapshot');
+  }
+  await gradePending(games, now);
+  saveStore(games, before, now);
 }
 
 module.exports = { loadStore, mergeAlerts, gradePending, saveStore };

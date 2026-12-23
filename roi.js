@@ -144,7 +144,8 @@
       const on = roi.sport === sport ? ' on' : '';
       return `<button type="button" class="chip${on}" data-sport="${esc(sport)}">${sport === 'all' ? 'All sports' : esc(sport)}</button>`;
     }).join('');
-    const updated = roi.updatedAt ? ` · updated ${shortDate(Date.parse(roi.updatedAt))}` : '';
+    const live = inProgress().length;
+    const updated = live ? ` · ${live} in progress, graded automatically at the final` : '';
     const gapNote = roi.minGap > 1 ? ` Only games where the leader is ahead by ${roi.minGap}+ alerts.` : '';
     els.note.textContent = `${STRATEGIES[roi.strategy].blurb}${gapNote} 1 unit per game · spreads at −110, moneylines at the alert price${updated}`;
   }
@@ -303,7 +304,7 @@
     const recent = bets.slice(-15).reverse().map((b) => {
       const res = b.outcome > 0 ? 'W' : b.outcome < 0 ? 'L' : 'P';
       return `<div class="row recent-row"><span class="pill ${res}">${res}</span>
-        <span class="recent-pick"><b>${esc(b.team)} ${esc(b.line)}</b><small>${esc(b.game.sport)} · ${shortDate(b.startMs)}${b.kind ? ` · ${b.kind}` : ''}</small></span>
+        <span class="recent-pick"><b>${esc(b.team)} ${esc(b.line)}</b><small>${b.game.justIn ? '<span class="just-in">Just in</span> · ' : ''}${esc(b.game.sport)} · ${shortDate(b.startMs)}${b.kind ? ` · ${b.kind}` : ''}</small></span>
         <b class="${tone(b.pnl)}">${signed(b.pnl)}u</b></div>`;
     }).join('');
 
@@ -353,6 +354,43 @@
     renderSide(bets, summaries);
   }
 
+  function inProgress() {
+    const now = Date.now();
+    return roi.games.filter((g) => g.status === 'pending' && Date.parse(g.start) <= now);
+  }
+
+  // Grade finished games straight from ESPN so results land the moment a game ends,
+  // without waiting for the scheduled job to commit them.
+  async function gradeLive() {
+    const core = window.RoiCore;
+    const due = inProgress().filter((g) => core && core.BOARDS[g.sport]);
+    if (!due.length) return false;
+    const boards = new Map();
+    const board = (sport, date) => {
+      const key = `${sport}|${date}`;
+      if (!boards.has(key)) {
+        boards.set(key, fetch(core.scoreboardUrl(sport, date), { cache: 'no-store' })
+          .then((res) => (res.ok ? res.json() : Promise.reject(new Error(res.status))))
+          .then(core.parseEvents)
+          .catch(() => null));
+      }
+      return boards.get(key);
+    };
+    let changed = false;
+    await Promise.all(due.map(async (game) => {
+      const lists = await Promise.all(core.datesFor(Date.parse(game.start)).map((d) => board(game.sport, d)));
+      if (lists.some((l) => l == null)) return;
+      const result = core.resultFrom(game, lists.flat());
+      if (!result) return;
+      game.status = result.status;
+      game.espn = result.espn;
+      if (result.score) game.score = result.score;
+      game.justIn = true;
+      changed = true;
+    }));
+    return changed;
+  }
+
   async function load() {
     try {
       const res = await fetch(`roi/games.json?t=${Math.floor(Date.now() / 60000)}`, { cache: 'no-store' });
@@ -366,6 +404,7 @@
     }
     roi.loaded = true;
     render();
+    if (await gradeLive()) render();
   }
 
   els.strategy.addEventListener('click', (e) => {
@@ -418,9 +457,16 @@
     refresh: load,
   };
 
-  setInterval(() => {
-    if (!document.hidden && els.view && !els.view.hidden) load();
-  }, 5 * 60000);
+  let lastLoad = Date.now();
+  setInterval(async () => {
+    if (document.hidden || !els.view || els.view.hidden || !roi.loaded) return;
+    if (Date.now() - lastLoad >= 5 * 60000) {
+      lastLoad = Date.now();
+      load();
+    } else if (await gradeLive()) {
+      render();
+    }
+  }, 60000);
 
   function route() {
     const tab = location.hash === '#roi' ? 'roi' : 'board';

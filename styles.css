@@ -735,6 +735,7 @@ h1 {
 .recent-row { grid-template-columns: 24px 1fr auto; }
 .gap-row { grid-template-columns: 1fr 56px 64px 64px; }
 .gap-row > span:first-child { font-weight: 700; }
+.just-in { color: var(--good); font-weight: 800; }
 .panel-sub { margin: -4px 0 6px; color: var(--muted); font-size: 11px; }
 .recent-pick { display: flex; flex-direction: column; min-width: 0; }
 .recent-pick b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

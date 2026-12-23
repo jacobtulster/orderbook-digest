@@ -1,0 +1,165 @@
+// Shared by scripts/track-roi.js (GitHub Actions) and roi.js (browser) so both grade games identically.
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.RoiCore = factory();
+}(typeof self !== 'undefined' ? self : this, () => {
+  'use strict';
+
+  const BOARDS = {
+    NBA: ['basketball/nba', ''],
+    WNBA: ['basketball/wnba', ''],
+    NCAAB: ['basketball/mens-college-basketball', '&groups=50&limit=400'],
+    NFL: ['football/nfl', ''],
+    NCAAF: ['football/college-football', '&groups=80&limit=400'],
+    NHL: ['hockey/nhl', ''],
+    MLB: ['baseball/mlb', ''],
+    SOCCER: ['soccer/all', '&limit=400'],
+  };
+
+  const ALIASES = [
+    [/\bnc greensboro\b/g, 'unc greensboro'],
+    [/\bcal irvine\b/g, 'uc irvine'],
+    [/\bul monroe\b/g, 'louisiana monroe'],
+    [/\bul lafayette\b/g, 'louisiana'],
+    [/\bmiami florida\b/g, 'miami'],
+    [/\bwisc milwaukee\b/g, 'milwaukee'],
+    [/\bwisc\b/g, 'wisconsin'],
+    [/\bst marys ca\b/g, 'saint marys'],
+    [/\bcs fullerton\b/g, 'cal state fullerton'],
+    [/\bcs northridge\b/g, 'cal state northridge'],
+    [/\bipfw\b/g, 'purdue fort wayne'],
+    [/\bnc wilmington\b/g, 'unc wilmington'],
+    [/\bcentral florida\b/g, 'ucf'],
+    [/\billinois chicago\b/g, 'uic'],
+    [/\bcal riverside\b/g, 'uc riverside'],
+    [/\bconnecticut\b/g, 'uconn'],
+    [/\bumkc\b/g, 'kansas city'],
+    [/\bse missouri state\b/g, 'southeast missouri state'],
+    [/\bathletic (club|bilbao)\b/g, 'bilbao'],
+    [/^st\b/g, 'saint'],
+  ];
+
+  const STOP = new Set([
+    'fc', 'cf', 'sc', 'afc', 'ac', 'as', 'ss', 'ud', 'cd', 'bk', 'fk', 'sk', 'club', 'the', 'de', 'la', 'vs', 'and',
+    'united', 'city', 'town', 'athletic', 'atletico', 'real', 'deportivo',
+  ]);
+
+  // ESPN marks these "post" without a real result.
+  const VOID_STATUS = /POSTPONED|CANCELED|CANCELLED|SUSPENDED|FORFEIT|ABANDONED/;
+
+  function norm(s) {
+    let t = String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    t = t.replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+    for (const [re, to] of ALIASES) t = t.replace(re, to);
+    return t;
+  }
+
+  function tokens(s, keepCommon) {
+    const all = norm(s).split(/\s+/).filter((w) => w.length > 1);
+    if (keepCommon) return all;
+    const kept = all.filter((w) => !STOP.has(w));
+    return kept.length ? kept : all;
+  }
+
+  function overlap(a, b) {
+    const A = tokens(a);
+    const B = tokens(b);
+    if (!A.length || !B.length) return 0;
+    const shorter = A.length <= B.length ? A : B;
+    const longer = A.length <= B.length ? B : A;
+    let hit = 0;
+    for (const t of shorter) if (longer.some((u) => u === t || u.startsWith(t) || t.startsWith(u))) hit += 1;
+    return hit / shorter.length;
+  }
+
+  function sideMatch(name, other, shortName) {
+    const base = Math.max(overlap(name, other), overlap(name, shortName || ''), overlap(shortName || '', name));
+    if (base >= 0.66) return base;
+    const A = tokens(name);
+    const B = tokens(other).concat(tokens(shortName || ''));
+    const distinctive = A.filter((t) => t.length >= 5 && B.includes(t));
+    if (distinctive.length && A.some((t) => B.includes(t))) return 0.8;
+    return base;
+  }
+
+  function codeMatch(code, name) {
+    const c = String(code || '').toLowerCase().replace(/[^a-z]/g, '');
+    const words = tokens(name, true);
+    if (c.length < 2 || !words.length) return false;
+    if (words.some((w) => w.startsWith(c))) return true;
+    const initials = words.map((w) => w[0]).join('');
+    return initials === c || (c.length >= 3 && initials.startsWith(c));
+  }
+
+  function etDate(ms) {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).format(new Date(ms)).replace(/-/g, '');
+  }
+
+  function scoreboardUrl(sport, date) {
+    const [route, extra] = BOARDS[sport];
+    return `https://site.api.espn.com/apis/site/v2/sports/${route}/scoreboard?dates=${date}${extra}`;
+  }
+
+  function parseEvents(json) {
+    return ((json && json.events) || []).map((ev) => {
+      const comp = (ev.competitions || [])[0] || {};
+      const rows = comp.competitors || [];
+      const home = rows.find((c) => c.homeAway === 'home') || rows[0];
+      const away = rows.find((c) => c.homeAway === 'away') || rows[1];
+      const status = (comp.status && comp.status.type) || (ev.status && ev.status.type) || {};
+      const team = (c) => (c && c.team) || {};
+      const num = (c) => (c && c.score != null && c.score !== '' ? Number(c.score) : null);
+      return {
+        date: ev.date || comp.date,
+        state: status.state || '',
+        statusName: status.name || '',
+        completed: !!status.completed,
+        away: team(away).displayName || '',
+        home: team(home).displayName || '',
+        awayShort: team(away).shortDisplayName || team(away).abbreviation || '',
+        homeShort: team(home).shortDisplayName || team(home).abbreviation || '',
+        awayScore: num(away),
+        homeScore: num(home),
+      };
+    });
+  }
+
+  // ET slate dates worth checking for a game that starts at startMs.
+  function datesFor(startMs) {
+    return [...new Set([etDate(startMs - 6 * 3600000), etDate(startMs), etDate(startMs + 6 * 3600000)])];
+  }
+
+  // Returns { status: 'final', score, espn } | { status: 'void', espn } | null (not finished or not found).
+  function resultFrom(game, events) {
+    const startMs = Date.parse(game.start);
+    let best = null;
+    for (const g of events) {
+      const a1 = sideMatch(game.away, g.away, g.awayShort);
+      const h1 = sideMatch(game.home, g.home, g.homeShort);
+      const a2 = sideMatch(game.away, g.home, g.homeShort);
+      const h2 = sideMatch(game.home, g.away, g.awayShort);
+      const flipped = a2 + h2 > a1 + h1;
+      const pair = flipped ? [a2, h2] : [a1, h1];
+      if (Math.min(...pair) < 0.66) continue;
+      const hours = Math.abs(Date.parse(g.date) - startMs) / 3600000;
+      if (!(hours <= 18)) continue;
+      const rank = pair[0] + pair[1] - hours / 100;
+      if (!best || rank > best.rank) best = { g, flipped, rank };
+    }
+    if (!best) return null;
+    const { g, flipped } = best;
+    const espn = `${g.away} ${g.awayScore ?? ''} @ ${g.home} ${g.homeScore ?? ''}`.replace(/\s+/g, ' ').trim();
+    if (VOID_STATUS.test(g.statusName)) return g.state === 'post' || g.completed ? { status: 'void', espn: `${espn} (${g.statusName})` } : null;
+    if (!g.completed || g.state !== 'post') return null;
+    if (!Number.isFinite(g.awayScore) || !Number.isFinite(g.homeScore)) return null;
+    return {
+      status: 'final',
+      score: flipped ? { away: g.homeScore, home: g.awayScore } : { away: g.awayScore, home: g.homeScore },
+      espn,
+    };
+  }
+
+  return { BOARDS, norm, tokens, overlap, sideMatch, codeMatch, etDate, scoreboardUrl, parseEvents, datesFor, resultFrom };
+}));
