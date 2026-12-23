@@ -316,6 +316,31 @@ function leanHtml(game) {
   return `<div class="lean-tag ${kind}">${escapeHtml(top.name)} <span class="lean-kind">${kind.toUpperCase()} Lean</span></div>`;
 }
 
+function edgeHtml(game) {
+  if (!window.RoiEdge || !window.RoiEdge.ready()) return '';
+  const [left, right] = game.sides;
+  if (!left) return '';
+  const locked = game.preCutoff != null && Date.now() >= game.preCutoff;
+  const a = locked ? left.preCount : left.count;
+  const b = right ? (locked ? right.preCount : right.count) : 0;
+  if (a === b) return '';
+  const leader = a > b ? left : right;
+  const odds = favoriteOf(game);
+  let kind = null;
+  if (odds) {
+    const fav = nameOverlap(odds.fav, leader.name);
+    const dog = nameOverlap(odds.dog, leader.name);
+    if (fav !== dog) kind = fav > dog ? 'fav' : 'dog';
+  }
+  const est = window.RoiEdge.estimate({ strategy: 'pre', sport: game.sport, gap: Math.abs(a - b), kind });
+  if (!est) return '';
+  const fmt = (n) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n).toFixed(2)}u`;
+  const tone = est.value > 0.005 ? 'up' : est.value < -0.005 ? 'down' : 'flat';
+  const breakdown = est.parts.map((p) => `${p.label}: ${fmt(p.avg)}/bet (${p.n})`).join('\n');
+  const tip = `Backtest edge for tailing ${leader.name} (${est.label}${locked ? '' : ', projected from current count'})\n${breakdown}\nCombined: ${fmt(est.value)} per 1u bet`;
+  return `<div class="edge ${tone}" title="${escapeHtml(tip)}">Edge <b>${fmt(est.value)}</b><span>/bet${locked ? '' : ' · proj'}</span></div>`;
+}
+
 function clockTime(ms) {
   return new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }).format(new Date(ms));
 }
@@ -396,7 +421,7 @@ function cardHtml(game) {
         <span class="sport">${escapeHtml(game.sport)}</span>${statusPill(game)}
         <h2 class="matchup">${matchupHtml(game)}</h2>
       </div>
-      <div class="when">${escapeHtml(whenLabel(game))}${leanHtml(game)}</div>
+      <div class="when">${escapeHtml(whenLabel(game))}${leanHtml(game)}${edgeHtml(game)}</div>
     </div>
     <div class="sides">
       ${sideHtml(left, !tied)}
@@ -592,6 +617,9 @@ async function loadWithRetry(attempt) {
 
 loadWithRetry(0);
 connectLive();
+window.addEventListener('roi:ready', () => {
+  if (state.alerts.length) render();
+});
 setInterval(() => {
   if (document.hidden) return;
   loadDigest().catch(() => {

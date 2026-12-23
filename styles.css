@@ -365,6 +365,24 @@ h1 {
 
 .lean-kind { white-space: nowrap; }
 
+.edge {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  margin-top: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: help;
+}
+.edge b { font-size: 11px; }
+.edge span { color: var(--muted); font-weight: 600; }
+.edge.up { color: var(--good); background: rgba(52, 211, 153, 0.08); }
+.edge.down { color: #fb7185; background: rgba(251, 113, 133, 0.08); }
+.edge.flat { color: var(--muted); }
+
 .sides {
   display: grid;
   grid-template-columns: 1fr 1fr;

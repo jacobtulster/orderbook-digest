@@ -91,12 +91,12 @@
   }
 
   // One row per settled game, with each strategy's bet (or null when it had no pick).
-  function rowsFor(minGap = roi.minGap) {
-    const since = roi.range ? Date.now() - roi.range * 86400000 : 0;
+  function rowsFor(minGap = roi.minGap, unfiltered = false) {
+    const since = roi.range && !unfiltered ? Date.now() - roi.range * 86400000 : 0;
     const rows = [];
     for (const game of roi.games) {
       if (game.status !== 'final' || !game.score) continue;
-      if (roi.sport !== 'all' && game.sport !== roi.sport) continue;
+      if (!unfiltered && roi.sport !== 'all' && game.sport !== roi.sport) continue;
       const startMs = Date.parse(game.start);
       if (startMs < since) continue;
       const bets = {};
@@ -107,7 +107,7 @@
         if (!side || gap < minGap) continue;
         const bet = settle(game, side);
         if (!bet) continue;
-        bets[s.id] = { ...bet, side, gap, team: title(game[side]) };
+        bets[s.id] = { ...bet, side, gap, sport: game.sport, team: title(game[side]) };
         any = true;
       }
       if (any) rows.push({ game, startMs, bets });
@@ -130,6 +130,57 @@
   }
 
   const betsOf = (rows, id, keep = () => true) => rows.map((r) => r.bets[id]).filter((b) => b && keep(b));
+
+  // Board tiles get one expected-units number per 1u bet. Each factor (gap, sport, fav/dog)
+  // nudges the overall average by its own lift, scaled by sample size so thin buckets barely move it.
+  const EDGE_K = 20;
+  let model = null;
+  const gapLabel = (gap) => (GAP_BUCKETS.find(([lo, hi]) => gap >= lo && gap <= hi) || [])[2];
+  const perBet = (bets) => {
+    const units = bets.reduce((n, b) => n + b.pnl, 0);
+    return { n: bets.length, avg: bets.length ? units / bets.length : 0 };
+  };
+
+  function buildModel() {
+    const rows = rowsFor(1, true);
+    model = {};
+    for (const s of STRATS) {
+      const bets = betsOf(rows, s.id);
+      const group = (keyOf) => {
+        const out = {};
+        for (const b of bets) (out[keyOf(b)] ||= []).push(b);
+        return Object.fromEntries(Object.entries(out).map(([k, list]) => [k, perBet(list)]));
+      };
+      model[s.id] = {
+        overall: perBet(bets),
+        sport: group((b) => b.sport),
+        gap: group((b) => gapLabel(b.gap)),
+        kind: group((b) => b.kind || 'none'),
+      };
+    }
+    window.dispatchEvent(new Event('roi:ready'));
+  }
+
+  function estimate({ strategy = 'pre', sport, gap, kind }) {
+    const m = model && model[strategy];
+    if (!m || !m.overall.n || !gap) return null;
+    const base = m.overall.avg;
+    const parts = [
+      ['Overall', m.overall],
+      [gapLabel(gap), m.gap[gapLabel(gap)]],
+      [sport, m.sport[sport]],
+      [kind === 'fav' ? 'Favorites' : kind === 'dog' ? 'Underdogs' : null, kind ? m.kind[kind] : null],
+    ].filter(([label, stat]) => label && stat && stat.n);
+    let value = base;
+    for (const [, stat] of parts.slice(1)) value += (stat.n / (stat.n + EDGE_K)) * (stat.avg - base);
+    return {
+      value,
+      label: STRATS.find((s) => s.id === strategy).label,
+      parts: parts.map(([label, stat]) => ({ label, avg: stat.avg, n: stat.n })),
+    };
+  }
+
+  window.RoiEdge = { estimate, ready: () => !!model };
 
   function segHtml(map, current, attr) {
     return Object.entries(map).map(([value, label]) => {
@@ -430,8 +481,12 @@
       roi.error = `Could not load results (${err.message}).`;
     }
     roi.loaded = true;
+    buildModel();
     render();
-    if (await gradeLive()) render();
+    if (await gradeLive()) {
+      buildModel();
+      render();
+    }
   }
 
   els.range.addEventListener('click', (e) => {
@@ -473,18 +528,18 @@
   window.roiTab = {
     show() {
       render();
-      if (!roi.loaded) load();
     },
     refresh: load,
   };
 
   let lastLoad = Date.now();
   setInterval(async () => {
-    if (document.hidden || !els.view || els.view.hidden || !roi.loaded) return;
+    if (document.hidden || !roi.loaded) return;
     if (Date.now() - lastLoad >= 5 * 60000) {
       lastLoad = Date.now();
       load();
     } else if (await gradeLive()) {
+      buildModel();
       render();
     }
   }, 60000);
@@ -504,4 +559,5 @@
   }
   window.addEventListener('hashchange', route);
   route();
+  load();
 })();
