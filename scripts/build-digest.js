@@ -67,6 +67,7 @@ function parseModern(msg, embed) {
   const take = takeM[1].trim();
   const thinName = (thinLines[1] || '').trim();
   const heavyName = (heavyLines[1] || '').trim();
+  const odds = [...desc.matchAll(/^\*\*.+?\*\*\s+`[^`]+`\s+@\s+`([+-]?[\d.]+)`/gm)].map((m) => Number(m[1]));
   return {
     id: msg.id,
     ts: msg.timestamp,
@@ -84,6 +85,8 @@ function parseModern(msg, embed) {
     heavySize: moneyNum(heavyLines[0]),
     thinName,
     thinSize: moneyNum(thinLines[0]),
+    heavyOdds: Number.isFinite(odds[0]) ? odds[0] : null,
+    thinOdds: Number.isFinite(odds[1]) ? odds[1] : null,
     ratio: parseRatio(fields.Ratio),
     timeText: timeM ? timeM[1] : '',
   };
@@ -203,6 +206,8 @@ function buildDigest(messages) {
       ratio: a.ratio,
       thinSize: a.thinSize,
       heavySize: a.heavySize,
+      heavyOdds: a.heavyOdds,
+      thinOdds: a.thinOdds,
       timeText: a.timeText,
     })),
   };

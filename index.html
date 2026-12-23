@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=22">
+  <link rel="stylesheet" href="styles.css?v=23">
 </head>
 <body>
   <div class="page">
@@ -24,6 +24,12 @@
       </div>
     </header>
 
+    <nav class="tabs" aria-label="Views">
+      <a href="#board" class="tab" data-tab="board">Board</a>
+      <a href="#roi" class="tab" data-tab="roi">ROI</a>
+    </nav>
+
+    <div id="boardView">
     <section class="stats" aria-label="Summary">
       <article class="stat">
         <span>Games</span>
@@ -63,7 +69,26 @@
     <div id="sports" class="sports" aria-label="Sports"></div>
     <p id="statusLine" class="status-line">Loading takes…</p>
     <main id="games" class="games"></main>
+    </div>
+
+    <section id="roiView" class="roi" hidden aria-label="ROI">
+      <div class="roi-controls">
+        <div id="roiStrategy" class="seg roi-seg" role="group" aria-label="Strategy"></div>
+        <div id="roiGap" class="seg roi-seg" role="group" aria-label="Minimum alert gap"></div>
+        <div id="roiRange" class="seg roi-seg" role="group" aria-label="Range"></div>
+      </div>
+      <div id="roiSports" class="sports roi-sports" aria-label="Sports"></div>
+      <p id="roiNote" class="roi-note"></p>
+      <div class="roi-layout">
+        <div class="roi-main">
+          <div id="roiLegend" class="roi-legend"></div>
+          <div id="roiChart" class="roi-chart"></div>
+        </div>
+        <aside id="roiSide" class="roi-side"></aside>
+      </div>
+    </section>
   </div>
-  <script src="app.js?v=17"></script>
+  <script src="app.js?v=18"></script>
+  <script src="roi.js?v=1"></script>
 </body>
 </html>
