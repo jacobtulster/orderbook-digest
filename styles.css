@@ -489,6 +489,7 @@ h1 {
 .line-move .mv { color: var(--text); }
 .line-move .mv.fav { color: #60a5fa; }
 .line-move .mv.dog { color: #f59e0b; }
+.line-move .mv.lean { color: #faff00; }
 
 .card-foot {
   display: flex;

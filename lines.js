@@ -114,7 +114,9 @@
   const price = (n) => (n > 0 ? `+${n}` : `−${Math.abs(n)}`);
   const cents = (n) => (n < 0 ? n + 100 : n - 100);
 
-  function spreadText(m) {
+  const hot = (side, lean) => (lean && side === lean ? ' lean' : '');
+
+  function spreadText(m, lean) {
     const s = m.spread;
     if (!s || s.open == null || s.now == null) return '';
     const aFav = s.now < 0 || (s.now === 0 && s.open < 0);
@@ -122,11 +124,16 @@
     const open = aFav ? s.open : -s.open;
     const now = aFav ? s.now : -s.now;
     const d = Math.round((now - open) * 10) / 10;
-    const move = d === 0 ? 'no move' : d < 0 ? `<b class="mv fav">−${Math.abs(d)} fav</b>` : `<b class="mv dog">+${d} dog</b>`;
+    const toward = d < 0 ? (aFav ? 'a' : 'b') : (aFav ? 'b' : 'a');
+    const move = d === 0
+      ? 'no move'
+      : d < 0
+        ? `<b class="mv fav${hot(toward, lean)}">−${Math.abs(d)} fav</b>`
+        : `<b class="mv dog${hot(toward, lean)}">+${d} dog</b>`;
     return `<div><span class="lm-k">Spread</span> ${esc(fav)} ${line(open)} → ${line(now)} · ${move}</div>`;
   }
 
-  function mlText(m) {
+  function mlText(m, lean) {
     const x = m.ml;
     if (!x || x.a.open == null || x.a.now == null) return '';
     const toA = cents(x.a.open) - cents(x.a.now);
@@ -136,13 +143,25 @@
     const team = towardA ? m.a : m.b;
     const side = towardA ? x.a : x.b;
     const c = Math.abs(towardA ? toA : toB);
-    return `<div><span class="lm-k">ML</span> ${esc(team)} ${price(side.open)} → ${price(side.now)} · <b class="mv">+${c}c toward ${esc(team)}</b></div>`;
+    return `<div><span class="lm-k">ML</span> ${esc(team)} ${price(side.open)} → ${price(side.now)} · <b class="mv${hot(towardA ? 'a' : 'b', lean)}">+${c}c toward ${esc(team)}</b></div>`;
+  }
+
+  function leanSide(game, m) {
+    const [top, next] = game.sides || [];
+    if (!top || !top.count || (next && next.count === top.count)) return null;
+    const mine = C.tokens(top.name);
+    const score = (name) => C.tokens(name).filter((t) => mine.includes(t)).length + C.sideMatch(top.name, name) / 2;
+    const sa = score(m.a);
+    const sb = score(m.b);
+    if (Math.max(sa, sb) < 0.33 || sa === sb) return null;
+    return sa > sb ? 'a' : 'b';
   }
 
   function html(game) {
     const m = found.get(game.key) || alertMove(game);
     if (!m) return '';
-    const body = spreadText(m) + mlText(m);
+    const lean = leanSide(game, m);
+    const body = spreadText(m, lean) + mlText(m, lean);
     if (!body) return '';
     const started = Number.isFinite(game.startMs) && game.startMs <= Date.now();
     return `<div class="line-move" title="Source: ${esc(m.source)}"><span class="lm-h">Open → ${started ? 'close' : 'now'} · ${esc(m.source)}</span>${body}</div>`;
