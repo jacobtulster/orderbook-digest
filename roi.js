@@ -47,7 +47,12 @@
   const signed = (n, digits = 2) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n).toFixed(digits)}`;
   const pct = (n) => (n == null ? '—' : `${signed(n * 100, 1)}%`);
   const tone = (n) => (n > 0.0001 ? 'up' : n < -0.0001 ? 'down' : 'flat');
-  const payout = (odds) => (odds > 0 ? odds / 100 : 100 / -odds);
+  // Negative prices bet to win 1u; plus-money prices risk 1u.
+  const stakeFor = (odds) => (odds < 0 ? { risk: -odds / 100, win: 1 } : { risk: 1, win: odds / 100 });
+  const pnlOf = (outcome, odds) => {
+    const { risk, win } = stakeFor(odds);
+    return { pnl: outcome > 0 ? outcome * win : outcome * risk, risk };
+  };
   const dateFmt = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' });
   const shortDate = (ms) => dateFmt.format(new Date(ms));
 
@@ -75,9 +80,8 @@
     if (game.market === 'spread') {
       const line = side === 'away' ? game.awayLine : -game.awayLine;
       const outcome = gradeMargin(diff + line, line);
-      const pnl = outcome > 0 ? outcome * payout(SPREAD_PRICE) : outcome;
       return {
-        outcome, pnl, line: `${line > 0 ? '+' : ''}${line}`,
+        outcome, ...pnlOf(outcome, SPREAD_PRICE), line: `${line > 0 ? '+' : ''}${line}`,
         kind: line < 0 ? 'fav' : line > 0 ? 'dog' : null,
       };
     }
@@ -87,7 +91,7 @@
     const outcome = diff > 0 ? 1 : diff < 0 ? -1 : 0;
     let kind = odds < 0 ? 'fav' : 'dog';
     if (otherOdds && otherOdds !== odds) kind = odds < otherOdds ? 'fav' : 'dog';
-    return { outcome, pnl: outcome > 0 ? payout(odds) : outcome, line: `ML ${odds > 0 ? '+' : ''}${odds}`, kind };
+    return { outcome, ...pnlOf(outcome, odds), line: `ML ${odds > 0 ? '+' : ''}${odds}`, kind };
   }
 
   function gapOf(game, strategy) {
@@ -121,7 +125,7 @@
       else if (b.outcome < 0) s.l += 1;
       else s.p += 1;
       s.units += b.pnl;
-      s.risked += b.outcome === 0 ? 0 : 1;
+      s.risked += b.outcome === 0 ? 0 : b.risk;
     }
     s.roi = s.risked ? s.units / s.risked : null;
     s.record = `${s.w}-${s.l}${s.p ? `-${s.p}` : ''}`;
@@ -149,7 +153,7 @@
     const live = inProgress().length;
     const updated = live ? ` · ${live} in progress, graded automatically at the final` : '';
     const gapNote = roi.minGap > 1 ? ` Only games where the leader is ahead by ${roi.minGap}+ alerts.` : '';
-    els.note.textContent = `${STRATEGIES[roi.strategy].blurb}${gapNote} 1 unit per game · spreads at −110, moneylines at the alert price${updated}`;
+    els.note.textContent = `${STRATEGIES[roi.strategy].blurb}${gapNote} Favs and −110 spreads bet to win 1u, plus-money dogs risk 1u · moneylines at the alert price${updated}`;
   }
 
   function seriesFrom(bets) {
