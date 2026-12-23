@@ -227,6 +227,11 @@ function sortGames(games) {
     const edges = new Map(copy.map((g) => [g, edgeOf(g)?.est.value ?? Number.NEGATIVE_INFINITY]));
     copy.sort((a, b) => edges.get(b) - edges.get(a) || startOf(a) - startOf(b));
   }
+  else if (state.sort === 'moves') {
+    const keys = new Map(copy.map((g) => [g, window.LineMoves ? window.LineMoves.alignment(g) : null]));
+    const rank = (g) => keys.get(g) || { score: -1, size: Number.NEGATIVE_INFINITY };
+    copy.sort((a, b) => rank(b).score - rank(a).score || rank(b).size - rank(a).size || startOf(a) - startOf(b));
+  }
   else if (state.sort === 'split') copy.sort((a, b) => Math.abs(0.5 - a.share) - Math.abs(0.5 - b.share) || b.total - a.total);
   else copy.sort((a, b) => startOf(a) - startOf(b) || b.lastTs.localeCompare(a.lastTs));
   return copy;

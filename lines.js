@@ -177,5 +177,48 @@
     return `<div class="line-move" title="Source: ${esc(m.source)}"><span class="lm-h">Open → ${started ? 'close' : 'now'} · ${esc(m.source)}</span>${body}</div>`;
   }
 
-  window.LineMoves = { refresh, html };
+  // Direction of each market's move: { toward: 'a' | 'b' | null (no move), size } with spread points scaled to ~cents.
+  function directions(m) {
+    const out = [];
+    const s = m.spread;
+    if (s && s.open != null && s.now != null) {
+      const d = Math.round((s.now - s.open) * 10) / 10;
+      out.push({ toward: d === 0 ? null : d < 0 ? 'a' : 'b', size: Math.abs(d) * 20 });
+    }
+    const x = m.ml;
+    if (x && x.a.open != null && x.a.now != null) {
+      const toA = cents(x.a.open) - cents(x.a.now);
+      const toB = x.b && x.b.open != null && x.b.now != null ? cents(x.b.open) - cents(x.b.now) : -toA;
+      const towardA = toA > 0 || (toA === 0 && toB < 0);
+      out.push(toA === 0 && toB === 0
+        ? { toward: null, size: 0 }
+        : { toward: towardA ? 'a' : 'b', size: Math.abs(towardA ? toA : toB) });
+    }
+    return out;
+  }
+
+  // Sort key for "line moving with lean": toward lean 2, no move 1, against 0 per market; ties by size toward lean.
+  function alignment(game) {
+    const m = found.get(game.key) || alertMove(game);
+    if (!m) return null;
+    const lean = leanSide(game, m);
+    if (!lean) return null;
+    const dirs = directions(m);
+    if (!dirs.length) return null;
+    let points = 0;
+    let size = 0;
+    for (const d of dirs) {
+      if (d.toward === lean.side) {
+        points += 2;
+        size += d.size;
+      } else if (d.toward == null) {
+        points += 1;
+      } else {
+        size -= d.size;
+      }
+    }
+    return { score: points / dirs.length, size };
+  }
+
+  window.LineMoves = { refresh, html, alignment };
 })();
