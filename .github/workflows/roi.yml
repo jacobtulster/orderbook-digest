@@ -1,0 +1,64 @@
+name: Track ROI
+
+on:
+  schedule:
+    # The live feed prunes at midnight ET, so snapshot often enough to catch every game.
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: track-roi
+  cancel-in-progress: false
+
+jobs:
+  track:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Snapshot feed and grade finished games
+        run: node scripts/track-roi.js
+
+      - name: Commit results
+        run: |
+          set -euo pipefail
+          git config user.name "orderbook-roi-bot"
+          git config user.email "orderbook-roi-bot@users.noreply.github.com"
+          branch="${GITHUB_REF_NAME}"
+
+          try_commit_push() {
+            git add roi/games.json
+            if git diff --staged --quiet; then
+              echo "No ROI changes."
+              return 0
+            fi
+            git commit -m "chore: update ROI results"
+            git push origin "HEAD:${branch}"
+          }
+
+          if try_commit_push; then
+            exit 0
+          fi
+
+          for attempt in 1 2 3 4 5; do
+            echo "Push rejected (attempt ${attempt}/5); re-running from origin/${branch}..."
+            git fetch origin "${branch}"
+            git reset --hard "origin/${branch}"
+            node scripts/track-roi.js
+            if try_commit_push; then
+              exit 0
+            fi
+            sleep $((attempt * 2))
+          done
+          echo "Failed to push after retries"
+          exit 1
