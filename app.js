@@ -449,6 +449,7 @@ function cardHtml(game) {
     </div>
     <p class="lean">${leanText}</p>
     ${game.first ? `<p class="first-take" title="${escapeHtml(new Date(game.first.ts).toLocaleString())}">First take order: <strong>take ${escapeHtml(game.first.take)}</strong> · ${clockTime(Date.parse(game.first.ts))}</p>` : ''}
+    ${window.LineMoves ? window.LineMoves.html(game) : ''}
     <div class="card-foot">
       <button type="button" class="more">Recent alerts</button>
       ${game.url ? `<a href="${escapeHtml(game.url)}" target="_blank" rel="noopener">Open on 4casters</a>` : '<span></span>'}
@@ -469,6 +470,7 @@ function render() {
   const live = sortGames(games.filter((game) => game.phase === 'live'));
   const finished = sortGames(games.filter((game) => game.phase === 'finished'));
   const ordered = incoming.concat(live, finished);
+  if (window.LineMoves) window.LineMoves.refresh(ordered);
   const leans = ordered.filter((g) => g.phase !== 'finished' && g.total >= 3 && g.share >= 0.65).length;
   els.statGames.textContent = String(ordered.length);
   els.statAlerts.textContent = String(ordered.reduce((n, g) => n + g.total, 0));
@@ -631,6 +633,9 @@ async function loadWithRetry(attempt) {
 loadWithRetry(0);
 connectLive();
 window.addEventListener('roi:ready', () => {
+  if (state.alerts.length) render();
+});
+window.addEventListener('lines:ready', () => {
   if (state.alerts.length) render();
 });
 setInterval(() => {

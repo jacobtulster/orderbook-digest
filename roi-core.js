@@ -102,6 +102,36 @@
     return `https://site.api.espn.com/apis/site/v2/sports/${route}/scoreboard?dates=${date}${extra}`;
   }
 
+  function num(v) {
+    if (v == null || v === '') return null;
+    const s = String(v).trim().toLowerCase();
+    if (s === 'even' || s === 'ev') return 100;
+    if (s === 'pk' || s === 'pick') return 0;
+    const n = Number(s.replace(/^\+/, ''));
+    return Number.isFinite(n) ? n : null;
+  }
+
+  // DraftKings open/current lines from a scoreboard odds entry or a summary pickcenter entry.
+  function parseOdds(o) {
+    if (!o) return null;
+    const pair = (market, field) => {
+      const side = (k) => {
+        const s = (market && market[k]) || {};
+        return { open: num(s.open && s.open[field]), now: num(s.close && s.close[field]) };
+      };
+      return { home: side('home'), away: side('away') };
+    };
+    const spread = pair(o.pointSpread, 'line');
+    const ml = pair(o.moneyline, 'odds');
+    const has = (p) => p.home.open != null && p.home.now != null;
+    if (!has(spread) && !has(ml)) return null;
+    return {
+      provider: (o.provider && (o.provider.displayName || o.provider.name)) || 'ESPN',
+      spread: has(spread) ? spread : null,
+      ml: has(ml) ? ml : null,
+    };
+  }
+
   function parseEvents(json) {
     return ((json && json.events) || []).map((ev) => {
       const comp = (ev.competitions || [])[0] || {};
@@ -112,6 +142,8 @@
       const team = (c) => (c && c.team) || {};
       const num = (c) => (c && c.score != null && c.score !== '' ? Number(c.score) : null);
       return {
+        id: ev.id,
+        odds: parseOdds((comp.odds || [])[0]),
         date: ev.date || comp.date,
         state: status.state || '',
         statusName: status.name || '',
@@ -131,9 +163,9 @@
     return [...new Set([etDate(startMs - 6 * 3600000), etDate(startMs), etDate(startMs + 6 * 3600000)])];
   }
 
-  // Returns { status: 'final', score, espn } | { status: 'void', espn } | null (not finished or not found).
-  function resultFrom(game, events) {
-    const startMs = Date.parse(game.start);
+  // Best ESPN event for { away, home, start }, as { g, flipped } (flipped: ESPN home is our away) or null.
+  function matchEvent(game, events) {
+    const startMs = typeof game.start === 'number' ? game.start : Date.parse(game.start);
     let best = null;
     for (const g of events) {
       const a1 = sideMatch(game.away, g.away, g.awayShort);
@@ -148,6 +180,12 @@
       const rank = pair[0] + pair[1] - hours / 100;
       if (!best || rank > best.rank) best = { g, flipped, rank };
     }
+    return best;
+  }
+
+  // Returns { status: 'final', score, espn } | { status: 'void', espn } | null (not finished or not found).
+  function resultFrom(game, events) {
+    const best = matchEvent(game, events);
     if (!best) return null;
     const { g, flipped } = best;
     const espn = `${g.away} ${g.awayScore ?? ''} @ ${g.home} ${g.homeScore ?? ''}`.replace(/\s+/g, ' ').trim();
@@ -161,5 +199,12 @@
     };
   }
 
-  return { BOARDS, norm, tokens, overlap, sideMatch, codeMatch, etDate, scoreboardUrl, parseEvents, datesFor, resultFrom };
+  function summaryUrl(sport, id) {
+    return `https://site.api.espn.com/apis/site/v2/sports/${BOARDS[sport][0]}/summary?event=${id}`;
+  }
+
+  return {
+    BOARDS, norm, tokens, overlap, sideMatch, codeMatch, etDate, scoreboardUrl, summaryUrl,
+    parseEvents, parseOdds, datesFor, matchEvent, resultFrom,
+  };
 }));
