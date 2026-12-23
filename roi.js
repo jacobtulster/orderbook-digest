@@ -1,14 +1,9 @@
 (() => {
   const SPREAD_PRICE = -110;
-  const STRATEGIES = {
-    pre: { label: '1hr freeze', blurb: 'Tail the side with more alerts at the 1hr-before freeze.' },
-    tip: { label: 'Game time', blurb: 'Tail the side with more alerts up to game start.' },
-    agree: { label: 'Both agree', blurb: 'Only bet when the 1hr freeze and game time leans match.' },
-  };
-  const SERIES = [
-    { id: 'all', label: 'All picks', color: '#34d399' },
-    { id: 'fav', label: 'Favs', color: '#1fd1ff' },
-    { id: 'dog', label: 'Dogs', color: '#ff9f1c' },
+  const STRATS = [
+    { id: 'pre', label: '1hr freeze', color: '#a78bfa' },
+    { id: 'tip', label: 'Game time', color: '#34d399' },
+    { id: 'agree', label: 'Both agree', color: '#fbbf24' },
   ];
   const RANGES = { 7: '7D', 30: '30D', 0: 'All' };
   const GAPS = { 1: 'Any gap', 2: '2+', 4: '4+', 10: '10+' };
@@ -16,8 +11,6 @@
 
   const roi = {
     games: [],
-    updatedAt: null,
-    strategy: 'pre',
     range: 0,
     minGap: 1,
     sport: 'all',
@@ -31,7 +24,6 @@
   const phoneQuery = window.matchMedia('(max-width: 800px) and (min-height: 520px)');
   const els = {
     view: $('roiView'),
-    strategy: $('roiStrategy'),
     range: $('roiRange'),
     gap: $('roiGap'),
     sports: $('roiSports'),
@@ -55,17 +47,21 @@
   };
   const dateFmt = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' });
   const shortDate = (ms) => dateFmt.format(new Date(ms));
+  const resultLetter = (b) => (b.outcome > 0 ? 'W' : b.outcome < 0 ? 'L' : 'P');
 
   function lean(counts) {
     if (!counts || counts.away === counts.home) return null;
     return counts.away > counts.home ? 'away' : 'home';
   }
 
-  function pickFor(game, strategy) {
-    if (strategy === 'pre') return lean(game.pre);
-    if (strategy === 'tip') return lean(game.atStart);
+  const gapOf = (counts) => Math.abs((counts?.away || 0) - (counts?.home || 0));
+
+  // Both agree uses the smaller of the two gaps: the lead had to hold at both checkpoints.
+  function pickFor(game, strat) {
+    if (strat === 'pre') return { side: lean(game.pre), gap: gapOf(game.pre) };
+    if (strat === 'tip') return { side: lean(game.atStart), gap: gapOf(game.atStart) };
     const a = lean(game.pre);
-    return a && a === lean(game.atStart) ? a : null;
+    return { side: a && a === lean(game.atStart) ? a : null, gap: Math.min(gapOf(game.pre), gapOf(game.atStart)) };
   }
 
   function gradeMargin(margin, line) {
@@ -94,28 +90,29 @@
     return { outcome, ...pnlOf(outcome, odds), line: `ML ${odds > 0 ? '+' : ''}${odds}`, kind };
   }
 
-  function gapOf(game, strategy) {
-    const counts = strategy === 'pre' ? game.pre : game.atStart;
-    return Math.abs((counts?.away || 0) - (counts?.home || 0));
-  }
-
-  function betsFor(strategy, sport = roi.sport, range = roi.range, minGap = roi.minGap) {
-    const since = range ? Date.now() - range * 86400000 : 0;
-    const out = [];
+  // One row per settled game, with each strategy's bet (or null when it had no pick).
+  function rowsFor(minGap = roi.minGap) {
+    const since = roi.range ? Date.now() - roi.range * 86400000 : 0;
+    const rows = [];
     for (const game of roi.games) {
       if (game.status !== 'final' || !game.score) continue;
-      if (sport !== 'all' && game.sport !== sport) continue;
+      if (roi.sport !== 'all' && game.sport !== roi.sport) continue;
       const startMs = Date.parse(game.start);
       if (startMs < since) continue;
-      const side = pickFor(game, strategy);
-      if (!side) continue;
-      const gap = gapOf(game, strategy === 'tip' ? 'tip' : 'pre');
-      if (gap < minGap) continue;
-      const bet = settle(game, side);
-      if (!bet) continue;
-      out.push({ ...bet, game, side, startMs, gap, team: title(game[side]), opp: title(game[side === 'away' ? 'home' : 'away']) });
+      const bets = {};
+      let any = false;
+      for (const s of STRATS) {
+        const { side, gap } = pickFor(game, s.id);
+        bets[s.id] = null;
+        if (!side || gap < minGap) continue;
+        const bet = settle(game, side);
+        if (!bet) continue;
+        bets[s.id] = { ...bet, side, gap, team: title(game[side]) };
+        any = true;
+      }
+      if (any) rows.push({ game, startMs, bets });
     }
-    return out.sort((a, b) => a.startMs - b.startMs);
+    return rows.sort((a, b) => a.startMs - b.startMs);
   }
 
   function summarize(bets) {
@@ -132,16 +129,16 @@
     return s;
   }
 
+  const betsOf = (rows, id, keep = () => true) => rows.map((r) => r.bets[id]).filter((b) => b && keep(b));
+
   function segHtml(map, current, attr) {
     return Object.entries(map).map(([value, label]) => {
-      const text = typeof label === 'string' ? label : label.label;
       const on = String(value) === String(current);
-      return `<button type="button" data-${attr}="${value}" class="${on ? 'on' : ''}" aria-pressed="${on}">${text}</button>`;
+      return `<button type="button" data-${attr}="${value}" class="${on ? 'on' : ''}" aria-pressed="${on}">${label}</button>`;
     }).join('');
   }
 
   function renderControls() {
-    els.strategy.innerHTML = segHtml(STRATEGIES, roi.strategy, 'strategy');
     els.range.innerHTML = segHtml(RANGES, roi.range, 'range');
     els.gap.innerHTML = segHtml(GAPS, roi.minGap, 'gap');
     const sports = [...new Set(roi.games.filter((g) => g.status === 'final').map((g) => g.sport))].sort();
@@ -151,35 +148,38 @@
       return `<button type="button" class="chip${on}" data-sport="${esc(sport)}">${sport === 'all' ? 'All sports' : esc(sport)}</button>`;
     }).join('');
     const live = inProgress().length;
-    const updated = live ? ` · ${live} in progress, graded automatically at the final` : '';
-    const gapNote = roi.minGap > 1 ? ` Only games where the leader is ahead by ${roi.minGap}+ alerts.` : '';
-    els.note.textContent = `${STRATEGIES[roi.strategy].blurb}${gapNote} Favs and −110 spreads bet to win 1u, plus-money dogs risk 1u · moneylines at the alert price${updated}`;
+    const gapNote = roi.minGap > 1 ? ` Only leads of ${roi.minGap}+ alerts.` : '';
+    els.note.textContent = `Tail the side with more alerts: 1hr freeze counts until 60 min before start, Game time until start, Both agree bets only when they match.${gapNote} Favs and −110 spreads bet to win 1u, plus-money dogs risk 1u.${live ? ` ${live} in progress, graded at the final.` : ''}`;
   }
 
-  function seriesFrom(bets) {
-    const totals = { all: 0, fav: 0, dog: 0 };
-    return bets.map((bet) => {
-      totals.all += bet.pnl;
-      if (bet.kind) totals[bet.kind] += bet.pnl;
-      return { bet, all: totals.all, fav: totals.fav, dog: totals.dog };
+  function seriesFrom(rows) {
+    const totals = { pre: 0, tip: 0, agree: 0 };
+    return rows.map((row) => {
+      for (const s of STRATS) if (row.bets[s.id]) totals[s.id] += row.bets[s.id].pnl;
+      return { row, ...totals };
     });
   }
 
-  function renderLegend(points, summaries) {
-    els.legend.innerHTML = SERIES.map((s) => {
-      const last = points.length ? points[points.length - 1][s.id] : 0;
+  function renderLegend(sums) {
+    els.legend.innerHTML = STRATS.map((s) => {
+      const sum = sums[s.id];
       const off = roi.hidden.has(s.id);
-      const sum = summaries[s.id];
       return `<button type="button" class="legend-item${off ? ' off' : ''}" data-series="${s.id}" aria-pressed="${!off}" style="--c:${s.color}">
         <span class="dot"></span>
         <span class="legend-text"><b>${s.label}</b><span>${sum.record} · ${pct(sum.roi)}</span></span>
-        <strong class="${tone(last)}">${signed(last)}u</strong>
+        <strong class="${tone(sum.units)}">${signed(sum.units)}u</strong>
       </button>`;
     }).join('');
   }
 
   let chartPoints = [];
   let chartGeom = null;
+
+  function niceStep(raw) {
+    const pow = 10 ** Math.floor(Math.log10(raw || 1));
+    const f = raw / pow;
+    return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * pow;
+  }
 
   function renderChart(points) {
     chartPoints = points;
@@ -189,9 +189,9 @@
       return;
     }
     const width = Math.max(280, els.chart.clientWidth || 600);
-    const height = Math.max(220, els.chart.clientHeight || 300);
+    const height = Math.max(140, els.chart.clientHeight || 300);
     const pad = { l: 40, r: 12, t: 14, b: 26 };
-    const visible = SERIES.filter((s) => !roi.hidden.has(s.id));
+    const visible = STRATS.filter((s) => !roi.hidden.has(s.id));
     const values = [0];
     for (const p of points) for (const s of visible) values.push(p[s.id]);
     let lo = Math.min(...values);
@@ -213,58 +213,76 @@
     const labelEvery = Math.max(1, Math.ceil(n / Math.max(2, Math.floor((width - pad.l) / 70))));
     let lastDay = '';
     const xlabels = points.map((p, i) => {
-      const day = shortDate(p.bet.startMs);
+      const day = shortDate(p.row.startMs);
       if (day === lastDay || i % labelEvery) return '';
       lastDay = day;
       return `<text x="${x(i)}" y="${height - 8}" class="xlabel">${day}</text>`;
     }).join('');
 
     const lines = visible.map((s) => {
-      const d = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p[s.id]).toFixed(1)}`).join('');
-      const start = `M${x(0).toFixed(1)},${y(0).toFixed(1)}L${x(0).toFixed(1)},${y(points[0][s.id]).toFixed(1)}`;
-      return `<path d="${n === 1 ? start : d}" stroke="${s.color}" class="series${s.id === 'all' ? ' main' : ''}"/>`;
+      const d = n === 1
+        ? `M${x(0).toFixed(1)},${y(0).toFixed(1)}L${x(0).toFixed(1)},${y(points[0][s.id]).toFixed(1)}`
+        : points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p[s.id]).toFixed(1)}`).join('');
+      return `<path d="${d}" stroke="${s.color}" class="series main"/>`;
     }).join('');
 
-    chartGeom = { x, y, pad, width, height, n, visible };
-    els.chart.innerHTML = `<svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Running units won">
-      ${grid}${xlabels}${lines}
-      <g class="cursor" hidden><line class="cursor-line" y1="${pad.t}" y2="${height - pad.b}"/>${visible.map((s) => `<circle r="4" fill="${s.color}" data-s="${s.id}"/>`).join('')}</g>
+    // A dot wherever a strategy actually bet, so every change on every line can be inspected.
+    const marks = [];
+    for (const s of visible) {
+      points.forEach((p, i) => {
+        const bet = p.row.bets[s.id];
+        if (bet) marks.push({ s, i, bet, total: p[s.id], cx: x(i), cy: y(p[s.id]) });
+      });
+    }
+    const dots = marks.map((m) => `<circle class="pt" cx="${m.cx.toFixed(1)}" cy="${m.cy.toFixed(1)}" r="2.6" fill="${m.s.color}"/>`).join('');
+
+    chartGeom = { pad, width, height, marks };
+    els.chart.innerHTML = `<svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Running units won by strategy">
+      ${grid}${xlabels}${lines}${dots}
+      <g class="cursor" hidden><line class="cursor-line" y1="${pad.t}" y2="${height - pad.b}"/><circle class="cursor-dot" r="6"/></g>
     </svg><div class="roi-tip" hidden></div>`;
   }
 
-  function niceStep(raw) {
-    const pow = 10 ** Math.floor(Math.log10(raw || 1));
-    const f = raw / pow;
-    return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * pow;
-  }
-
-  function showTip(clientX) {
-    if (!chartGeom || !chartPoints.length) return;
+  function showTip(clientX, clientY) {
+    if (!chartGeom || !chartGeom.marks.length) return;
     const svg = els.chart.querySelector('svg');
     const rect = svg.getBoundingClientRect();
-    const px = ((clientX - rect.left) / rect.width) * chartGeom.width;
-    const { x, y, n, pad, width } = chartGeom;
-    const frac = n === 1 ? 0 : (px - pad.l) / (width - pad.l - pad.r);
-    const i = Math.max(0, Math.min(n - 1, Math.round(frac * (n - 1))));
-    const p = chartPoints[i];
+    const sx = chartGeom.width / rect.width;
+    const sy = chartGeom.height / rect.height;
+    const px = (clientX - rect.left) * sx;
+    const py = (clientY - rect.top) * sy;
+    let best = null;
+    let bestD = Infinity;
+    for (const m of chartGeom.marks) {
+      const d = (m.cx - px) ** 2 + ((m.cy - py) * 0.6) ** 2;
+      if (d < bestD) { bestD = d; best = m; }
+    }
+    if (!best) return;
     const cursor = svg.querySelector('.cursor');
     cursor.hidden = false;
-    cursor.querySelector('line').setAttribute('x1', x(i));
-    cursor.querySelector('line').setAttribute('x2', x(i));
-    for (const c of cursor.querySelectorAll('circle')) {
-      c.setAttribute('cx', x(i));
-      c.setAttribute('cy', y(p[c.dataset.s]));
-    }
-    const b = p.bet;
-    const res = b.outcome > 0 ? 'W' : b.outcome < 0 ? 'L' : 'P';
+    const line = cursor.querySelector('line');
+    line.setAttribute('x1', best.cx);
+    line.setAttribute('x2', best.cx);
+    const dot = cursor.querySelector('circle');
+    dot.setAttribute('cx', best.cx);
+    dot.setAttribute('cy', best.cy);
+    dot.setAttribute('fill', best.s.color);
+
+    const { bet, s } = best;
+    const { game, startMs } = chartPoints[best.i].row;
+    const r = resultLetter(bet);
     const tip = els.chart.querySelector('.roi-tip');
     tip.hidden = false;
-    tip.innerHTML = `<div class="tip-head"><span class="pill ${res}">${res}</span><b>${esc(b.team)} ${esc(b.line)}</b></div>
-      <div class="tip-sub">${esc(b.game.sport)} · vs ${esc(b.opp)} · ${shortDate(b.startMs)} · ${b.game.score[b.side]}-${b.game.score[b.side === 'away' ? 'home' : 'away']}</div>
-      <div class="tip-vals">${chartGeom.visible.map((s) => `<span style="--c:${s.color}">${s.label} <b>${signed(p[s.id])}u</b></span>`).join('')}</div>`;
-    const left = (x(i) / width) * rect.width;
+    tip.style.setProperty('--c', s.color);
+    tip.innerHTML = `<div class="tip-head"><span class="dot"></span><span>${s.label}</span><b class="tip-change ${tone(bet.pnl)}">${signed(bet.pnl)}u</b></div>
+      <div class="tip-pick"><span class="pill ${r}">${r}</span><b>${esc(bet.team)} ${esc(bet.line)}</b></div>
+      <div class="tip-sub">${esc(title(game.away))} @ ${esc(title(game.home))} · final ${game.score.away}-${game.score.home}</div>
+      <div class="tip-sub">${esc(game.sport)} · ${shortDate(startMs)} · ${bet.kind || ''}${bet.kind ? ' · ' : ''}gap ${bet.gap}</div>
+      <div class="tip-total">Running total <b class="${tone(best.total)}">${signed(best.total)}u</b></div>`;
+    const left = best.cx / sx;
     const half = tip.offsetWidth / 2 + 4;
     tip.style.left = `${Math.min(Math.max(left, half), rect.width - half)}px`;
+    tip.style.top = best.cy / sy > rect.height / 2 ? '0px' : `${rect.height - tip.offsetHeight}px`;
   }
 
   function hideTip() {
@@ -274,69 +292,61 @@
     if (cursor) cursor.hidden = true;
   }
 
-  function statBlock(label, s, extra = '') {
-    return `<div class="mini ${extra}">
-      <span class="mini-label">${label}</span>
-      <strong class="${tone(s.units)}">${signed(s.units)}u</strong>
-      <span class="mini-sub">${s.record} · ${pct(s.roi)} ROI</span>
-    </div>`;
+  function cell(s, best) {
+    if (!s.n) return '<td class="empty">—</td>';
+    return `<td class="${best ? 'best' : ''}"><b class="${tone(s.units)}">${signed(s.units)}u</b><small>${s.record} · ${pct(s.roi)}</small></td>`;
   }
 
-  function verdict(a, b, aLabel, bLabel) {
-    if (!a.n && !b.n) return 'No picks yet';
-    const diff = a.units - b.units;
-    if (Math.abs(diff) < 0.005) return 'Dead even so far';
-    return `${diff > 0 ? aLabel : bLabel} ahead by ${Math.abs(diff).toFixed(2)}u`;
+  function cmpTable(rowsSpec) {
+    const head = `<tr><th></th>${STRATS.map((s) => `<th style="--c:${s.color}"><span class="dot"></span>${s.label}</th>`).join('')}</tr>`;
+    const body = rowsSpec.map(([label, sums]) => {
+      const played = sums.filter((s) => s.n);
+      const top = Math.max(...played.map((s) => s.units));
+      const leaders = played.filter((s) => Math.abs(s.units - top) < 0.005);
+      const marked = top > 0.005 && played.length > 1 && leaders.length < played.length;
+      return `<tr><th>${label}</th>${sums.map((s) => cell(s, marked && leaders.includes(s))).join('')}</tr>`;
+    }).join('');
+    return `<table class="cmp"><thead>${head}</thead><tbody>${body}</tbody></table>`;
   }
 
-  function renderSide(bets, summaries) {
-    const all = summaries.all;
-    const fav = summaries.fav;
-    const dog = summaries.dog;
-    const pre = summarize(betsFor('pre'));
-    const tip = summarize(betsFor('tip'));
-    const sports = {};
-    for (const b of bets) (sports[b.game.sport] ||= []).push(b);
-    const sportRows = Object.entries(sports)
-      .map(([sport, list]) => [sport, summarize(list)])
-      .sort((a, b) => b[1].units - a[1].units)
-      .map(([sport, s]) => `<div class="row"><span class="chip sport-tag" data-sport="${esc(sport)}">${esc(sport)}</span><span>${s.record}</span><span class="roi-pct">${pct(s.roi)}</span><b class="${tone(s.units)}">${signed(s.units)}u</b></div>`)
-      .join('');
-    const everyGap = betsFor(roi.strategy, roi.sport, roi.range, 1);
-    const gapRows = GAP_BUCKETS.map(([lo, hi, label]) => {
-      const s = summarize(everyGap.filter((b) => b.gap >= lo && b.gap <= hi));
-      return `<div class="row gap-row"><span>${label}</span><span>${s.record}</span><span class="roi-pct">${pct(s.roi)}</span><b class="${tone(s.units)}">${signed(s.units)}u</b></div>`;
+  function renderSide(rows) {
+    const per = (keep) => STRATS.map((s) => summarize(betsOf(rows, s.id, keep)));
+    const overall = cmpTable([
+      ['All picks', per()],
+      ['Favorites', per((b) => b.kind === 'fav')],
+      ['Underdogs', per((b) => b.kind === 'dog')],
+    ]);
+    const everyGap = rowsFor(1);
+    const gap = cmpTable(GAP_BUCKETS.map(([lo, hi, label]) => [
+      label,
+      STRATS.map((s) => summarize(betsOf(everyGap, s.id, (b) => b.gap >= lo && b.gap <= hi))),
+    ]));
+    const sports = [...new Set(rows.map((r) => r.game.sport))].sort();
+    const bySport = sports.length ? cmpTable(sports.map((sport) => [
+      `<span class="chip sport-tag" data-sport="${esc(sport)}">${esc(sport)}</span>`,
+      STRATS.map((s) => summarize(betsOf(rows.filter((r) => r.game.sport === sport), s.id))),
+    ])) : '';
+    const recent = rows.slice(-15).reverse().map((row) => {
+      const g = row.game;
+      const cells = STRATS.map((s) => {
+        const b = row.bets[s.id];
+        if (!b) return '<span class="rc none">—</span>';
+        const r = resultLetter(b);
+        return `<span class="rc" title="${esc(`${s.label}: ${b.team} ${b.line} · ${signed(b.pnl)}u`)}"><span class="pill ${r}">${r}</span><small class="${tone(b.pnl)}">${signed(b.pnl, 1)}</small></span>`;
+      }).join('');
+      return `<div class="recent-game">
+        <span class="recent-pick"><b>${esc(title(g.away))} @ ${esc(title(g.home))}</b><small>${g.justIn ? '<span class="just-in">Just in</span> · ' : ''}${esc(g.sport)} · ${shortDate(row.startMs)} · ${g.score.away}-${g.score.home}</small></span>
+        ${cells}
+      </div>`;
     }).join('');
-    const recent = bets.slice(-15).reverse().map((b) => {
-      const res = b.outcome > 0 ? 'W' : b.outcome < 0 ? 'L' : 'P';
-      return `<div class="row recent-row"><span class="pill ${res}">${res}</span>
-        <span class="recent-pick"><b>${esc(b.team)} ${esc(b.line)}</b><small>${b.game.justIn ? '<span class="just-in">Just in</span> · ' : ''}${esc(b.game.sport)} · ${shortDate(b.startMs)}${b.kind ? ` · ${b.kind}` : ''}</small></span>
-        <b class="${tone(b.pnl)}">${signed(b.pnl)}u</b></div>`;
-    }).join('');
+    const recentHead = `<div class="recent-game recent-head"><span></span>${STRATS.map((s) => `<span class="rc" style="--c:${s.color}"><span class="dot"></span>${s.label.split(' ')[0]}</span>`).join('')}</div>`;
 
     els.side.innerHTML = `<div class="side-col">
-      <section class="panel headline desk-only">
-        <span class="mini-label">${esc(STRATEGIES[roi.strategy].label)} units</span>
-        <strong class="big ${tone(all.units)}">${signed(all.units)}u</strong>
-        <div class="headline-sub"><span>${all.record}</span><span>${pct(all.roi)} ROI</span><span>${all.n} picks</span></div>
-      </section>
-      <section class="panel desk-only">
-        <h3>Fav vs Dog</h3>
-        <div class="duo">${statBlock('Favorites', fav, fav.units > dog.units && fav.n ? 'lead fav' : 'fav')}${statBlock('Underdogs', dog, dog.units > fav.units && dog.n ? 'lead dog' : 'dog')}</div>
-        <p class="verdict">${verdict(fav, dog, 'Favs', 'Dogs')}</p>
-      </section>
-      <section class="panel desk-only">
-        <h3>1hr freeze vs Game time</h3>
-        <div class="duo">${statBlock('1hr freeze', pre, pre.units > tip.units && pre.n ? 'lead' : '')}${statBlock('Game time', tip, tip.units > pre.units && tip.n ? 'lead' : '')}</div>
-        <p class="verdict">${verdict(pre, tip, '1hr freeze', 'Game time')}</p>
-      </section>
-      ${recent ? `<section class="panel recent-panel"><h3>Latest results</h3><div class="rows recent-rows">${recent}</div></section>` : ''}
+      <section class="panel desk-only"><h3>Overall</h3>${overall}</section>
+      ${recent ? `<section class="panel recent-panel"><h3>Latest results</h3>${recentHead}<div class="recent-rows">${recent}</div></section>` : ''}
     </div><div class="side-col">
-      <section class="panel gap-panel">
-        <h3>By alert gap <span class="panel-sub">leader's lead · 4–0 and 60–56 both = 4</span></h3>
-        <div class="rows">${gapRows}</div>
-      </section>
-      ${sportRows ? `<section class="panel desk-only"><h3>By sport</h3><div class="rows">${sportRows}</div></section>` : ''}
+      <section class="panel gap-panel"><h3>By alert gap <span class="panel-sub">4–0 and 60–56 both = 4 · Both agree uses the smaller gap</span></h3>${gap}</section>
+      ${bySport ? `<section class="panel desk-only"><h3>By sport</h3>${bySport}</section>` : ''}
     </div>`;
     fitRecent();
   }
@@ -359,16 +369,11 @@
       els.side.innerHTML = '';
       return;
     }
-    const bets = betsFor(roi.strategy);
-    const summaries = {
-      all: summarize(bets),
-      fav: summarize(bets.filter((b) => b.kind === 'fav')),
-      dog: summarize(bets.filter((b) => b.kind === 'dog')),
-    };
-    const points = seriesFrom(bets);
-    renderLegend(points, summaries);
-    renderChart(points);
-    renderSide(bets, summaries);
+    const rows = rowsFor();
+    const sums = Object.fromEntries(STRATS.map((s) => [s.id, summarize(betsOf(rows, s.id))]));
+    renderLegend(sums);
+    renderChart(seriesFrom(rows));
+    renderSide(rows);
   }
 
   function inProgress() {
@@ -414,7 +419,6 @@
       if (!res.ok) throw new Error(`Results ${res.status}`);
       const data = await res.json();
       roi.games = Array.isArray(data.games) ? data.games : [];
-      roi.updatedAt = data.updatedAt || null;
       roi.error = '';
     } catch (err) {
       roi.error = `Could not load results (${err.message}).`;
@@ -424,12 +428,6 @@
     if (await gradeLive()) render();
   }
 
-  els.strategy.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-strategy]');
-    if (!btn) return;
-    roi.strategy = btn.dataset.strategy;
-    render();
-  });
   els.range.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-range]');
     if (!btn) return;
@@ -453,11 +451,11 @@
     if (!btn) return;
     const id = btn.dataset.series;
     if (roi.hidden.has(id)) roi.hidden.delete(id);
-    else if (roi.hidden.size < SERIES.length - 1) roi.hidden.add(id);
+    else if (roi.hidden.size < STRATS.length - 1) roi.hidden.add(id);
     render();
   });
-  els.chart.addEventListener('pointermove', (e) => showTip(e.clientX));
-  els.chart.addEventListener('pointerdown', (e) => showTip(e.clientX));
+  els.chart.addEventListener('pointermove', (e) => showTip(e.clientX, e.clientY));
+  els.chart.addEventListener('pointerdown', (e) => showTip(e.clientX, e.clientY));
   els.chart.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') hideTip(); });
 
   let resizeTimer = 0;
