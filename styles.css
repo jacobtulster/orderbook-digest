@@ -643,7 +643,8 @@ h1 {
 .roi-tip {
   position: absolute;
   top: 0;
-  transform: translateX(-50%);
+  left: 0;
+  z-index: 5;
   width: max-content;
   max-width: 220px;
   padding: 8px 10px;

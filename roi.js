@@ -279,10 +279,16 @@
       <div class="tip-sub">${esc(title(game.away))} @ ${esc(title(game.home))} · final ${game.score.away}-${game.score.home}</div>
       <div class="tip-sub">${esc(game.sport)} · ${shortDate(startMs)} · ${bet.kind || ''}${bet.kind ? ' · ' : ''}gap ${bet.gap}</div>
       <div class="tip-total">Running total <b class="${tone(best.total)}">${signed(best.total)}u</b></div>`;
-    const left = best.cx / sx;
-    const half = tip.offsetWidth / 2 + 4;
-    tip.style.left = `${Math.min(Math.max(left, half), rect.width - half)}px`;
-    tip.style.top = best.cy / sy > rect.height / 2 ? '0px' : `${rect.height - tip.offsetHeight}px`;
+    const box = els.chart.getBoundingClientRect();
+    const dotX = rect.left - box.left + best.cx / sx;
+    const dotY = rect.top - box.top + best.cy / sy;
+    const w = tip.offsetWidth;
+    const h = tip.offsetHeight;
+    const gap = 12;
+    const left = Math.min(Math.max(dotX - w / 2, 4), box.width - w - 4);
+    const above = dotY - h - gap;
+    tip.style.left = `${left}px`;
+    tip.style.top = `${above >= 0 ? above : dotY + gap}px`;
   }
 
   function hideTip() {
