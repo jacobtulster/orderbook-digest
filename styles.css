@@ -739,6 +739,46 @@ h1 {
 .just-in { color: var(--good); font-weight: 800; }
 .panel-sub { margin-left: 6px; color: var(--muted); font-size: 10px; font-weight: 600; }
 .side-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.roi-pct { color: var(--muted); }
+
+/* Phone ROI: graph, alert gap and latest results on one screen. */
+body.roi-mode.roi-phone { height: 100vh; height: 100dvh; overflow: hidden; padding: 8px; }
+.roi-mode.roi-phone .page { height: 100%; display: flex; flex-direction: column; }
+.roi-mode.roi-phone .hero { margin-bottom: 6px; flex: 0 0 auto; }
+.roi-mode.roi-phone .roi { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.roi-mode.roi-phone .roi-controls { flex-direction: row; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.roi-mode.roi-phone #roiStrategy { flex: 1 0 100%; }
+.roi-mode.roi-phone #roiGap,
+.roi-mode.roi-phone #roiRange { flex: 1 1 0; }
+.roi-mode.roi-phone .roi-seg { padding: 3px; gap: 2px; }
+.roi-mode.roi-phone .roi-seg button { flex: 1; padding: 6px 4px; font-size: 12px; }
+.roi-mode.roi-phone .roi-sports { flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.roi-mode.roi-phone .roi-sports .chip { padding: 3px 9px; font-size: 11px; }
+.roi-mode.roi-phone .roi-note,
+.roi-mode.roi-phone .desk-only { display: none; }
+.roi-mode.roi-phone .eyebrow,
+.roi-mode.roi-phone .hero-status,
+.roi-mode.roi-phone .panel-sub { display: none; }
+.roi-mode.roi-phone .hero { flex-wrap: nowrap; align-items: center; }
+.roi-mode.roi-phone .tabs { order: 0; flex: 0 0 auto; margin: 0 0 0 auto; padding: 3px; }
+.roi-mode.roi-phone .tab { min-width: 0; padding: 6px 14px; }
+.roi-mode.roi-phone .roi-seg button { white-space: nowrap; }
+.roi-mode.roi-phone .roi-layout { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.roi-mode.roi-phone .roi-main { flex: 1 1 0; min-height: 170px; display: flex; flex-direction: column; padding: 6px; }
+.roi-mode.roi-phone .roi-legend { margin-bottom: 4px; gap: 4px; }
+.roi-mode.roi-phone .legend-item { padding: 5px 7px; }
+.roi-mode.roi-phone .roi-chart { flex: 1; min-height: 0; height: auto; }
+.roi-mode.roi-phone .roi-side { flex: 1.3 1 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.roi-mode.roi-phone .side-col { display: contents; }
+.roi-mode.roi-phone .gap-panel { order: 1; }
+.roi-mode.roi-phone .recent-panel { order: 2; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.roi-mode.roi-phone .recent-rows { flex: 1; min-height: 0; overflow: hidden; }
+.roi-mode.roi-phone .panel { padding: 7px 9px; }
+.roi-mode.roi-phone .panel h3 { margin-bottom: 3px; font-size: 12px; }
+.roi-mode.roi-phone .row { padding: 3px 0; font-size: 12px; }
+.roi-mode.roi-phone .recent-pick small { font-size: 10px; }
+.roi-mode.roi-phone .gap-row { grid-template-columns: 1fr 44px 56px 60px; gap: 6px; }
+.roi-mode.roi-phone .pill { width: 20px; height: 20px; }
 .roi-controls .roi-sports { margin: 0; align-items: center; }
 
 /* Desktop ROI: everything on one screen, no page scroll. */

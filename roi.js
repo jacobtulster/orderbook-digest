@@ -28,6 +28,7 @@
 
   const $ = (id) => document.getElementById(id);
   const fitQuery = window.matchMedia('(min-width: 801px) and (min-height: 520px)');
+  const phoneQuery = window.matchMedia('(max-width: 800px) and (min-height: 520px)');
   const els = {
     view: $('roiView'),
     strategy: $('roiStrategy'),
@@ -272,8 +273,8 @@
   function statBlock(label, s, extra = '') {
     return `<div class="mini ${extra}">
       <span class="mini-label">${label}</span>
-      <strong class="${tone(s.units)}">${pct(s.roi)}</strong>
-      <span class="mini-sub">${s.record} · ${signed(s.units)}u</span>
+      <strong class="${tone(s.units)}">${signed(s.units)}u</strong>
+      <span class="mini-sub">${s.record} · ${pct(s.roi)} ROI</span>
     </div>`;
   }
 
@@ -295,12 +296,12 @@
     const sportRows = Object.entries(sports)
       .map(([sport, list]) => [sport, summarize(list)])
       .sort((a, b) => b[1].units - a[1].units)
-      .map(([sport, s]) => `<div class="row"><span class="chip sport-tag" data-sport="${esc(sport)}">${esc(sport)}</span><span>${s.record}</span><span>${signed(s.units)}u</span><b class="${tone(s.units)}">${pct(s.roi)}</b></div>`)
+      .map(([sport, s]) => `<div class="row"><span class="chip sport-tag" data-sport="${esc(sport)}">${esc(sport)}</span><span>${s.record}</span><span class="roi-pct">${pct(s.roi)}</span><b class="${tone(s.units)}">${signed(s.units)}u</b></div>`)
       .join('');
     const everyGap = betsFor(roi.strategy, roi.sport, roi.range, 1);
     const gapRows = GAP_BUCKETS.map(([lo, hi, label]) => {
       const s = summarize(everyGap.filter((b) => b.gap >= lo && b.gap <= hi));
-      return `<div class="row gap-row"><span>${label}</span><span>${s.record}</span><span>${signed(s.units)}u</span><b class="${tone(s.units)}">${pct(s.roi)}</b></div>`;
+      return `<div class="row gap-row"><span>${label}</span><span>${s.record}</span><span class="roi-pct">${pct(s.roi)}</span><b class="${tone(s.units)}">${signed(s.units)}u</b></div>`;
     }).join('');
     const recent = bets.slice(-15).reverse().map((b) => {
       const res = b.outcome > 0 ? 'W' : b.outcome < 0 ? 'L' : 'P';
@@ -310,41 +311,43 @@
     }).join('');
 
     els.side.innerHTML = `<div class="side-col">
-      <section class="panel headline">
-        <span class="mini-label">${esc(STRATEGIES[roi.strategy].label)} ROI</span>
-        <strong class="big ${tone(all.units)}">${pct(all.roi)}</strong>
-        <div class="headline-sub"><span>${all.record}</span><span class="${tone(all.units)}">${signed(all.units)}u</span><span>${all.n} picks</span></div>
+      <section class="panel headline desk-only">
+        <span class="mini-label">${esc(STRATEGIES[roi.strategy].label)} units</span>
+        <strong class="big ${tone(all.units)}">${signed(all.units)}u</strong>
+        <div class="headline-sub"><span>${all.record}</span><span>${pct(all.roi)} ROI</span><span>${all.n} picks</span></div>
       </section>
-      <section class="panel">
+      <section class="panel desk-only">
         <h3>Fav vs Dog</h3>
         <div class="duo">${statBlock('Favorites', fav, fav.units > dog.units && fav.n ? 'lead fav' : 'fav')}${statBlock('Underdogs', dog, dog.units > fav.units && dog.n ? 'lead dog' : 'dog')}</div>
         <p class="verdict">${verdict(fav, dog, 'Favs', 'Dogs')}</p>
       </section>
-      <section class="panel">
+      <section class="panel desk-only">
         <h3>1hr freeze vs Game time</h3>
         <div class="duo">${statBlock('1hr freeze', pre, pre.units > tip.units && pre.n ? 'lead' : '')}${statBlock('Game time', tip, tip.units > pre.units && tip.n ? 'lead' : '')}</div>
         <p class="verdict">${verdict(pre, tip, '1hr freeze', 'Game time')}</p>
       </section>
+      ${recent ? `<section class="panel recent-panel"><h3>Latest results</h3><div class="rows recent-rows">${recent}</div></section>` : ''}
     </div><div class="side-col">
-      <section class="panel">
+      <section class="panel gap-panel">
         <h3>By alert gap <span class="panel-sub">leader's lead · 4–0 and 60–56 both = 4</span></h3>
         <div class="rows">${gapRows}</div>
       </section>
-      ${sportRows ? `<section class="panel"><h3>By sport</h3><div class="rows">${sportRows}</div></section>` : ''}
-      ${recent ? `<section class="panel recent-panel"><h3>Latest results</h3><div class="rows recent-rows">${recent}</div></section>` : ''}
+      ${sportRows ? `<section class="panel desk-only"><h3>By sport</h3><div class="rows">${sportRows}</div></section>` : ''}
     </div>`;
     fitRecent();
   }
 
   function fitRecent() {
     const list = els.side.querySelector('.recent-rows');
-    if (!list || !document.body.classList.contains('roi-fit')) return;
+    const cls = document.body.classList;
+    if (!list || !(cls.contains('roi-fit') || cls.contains('roi-phone'))) return;
     while (list.children.length > 1 && list.scrollHeight > list.clientHeight + 1) list.lastElementChild.remove();
   }
 
   function render() {
     if (!els.view || els.view.hidden) return;
     document.body.classList.toggle('roi-fit', fitQuery.matches);
+    document.body.classList.toggle('roi-phone', phoneQuery.matches);
     renderControls();
     if (roi.error && !roi.games.length) {
       els.chart.innerHTML = `<div class="roi-empty">${esc(roi.error)}</div>`;
