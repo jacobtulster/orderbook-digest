@@ -487,9 +487,8 @@ h1 {
 .line-move .lm-h { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.75; }
 .line-move .lm-k { color: var(--text); font-weight: 700; }
 .line-move .mv { color: var(--text); }
-.line-move .mv.fav { color: #60a5fa; }
-.line-move .mv.dog { color: #f59e0b; }
-.line-move .mv.lean { color: #faff00; }
+.line-move .mv.lean.fav { color: #1fd1ff; text-shadow: 0 0 6px rgba(31, 209, 255, 0.55); }
+.line-move .mv.lean.dog { color: #ff9f1c; text-shadow: 0 0 6px rgba(255, 159, 28, 0.55); }
 
 .card-foot {
   display: flex;

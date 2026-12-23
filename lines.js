@@ -114,7 +114,15 @@
   const price = (n) => (n > 0 ? `+${n}` : `−${Math.abs(n)}`);
   const cents = (n) => (n < 0 ? n + 100 : n - 100);
 
-  const hot = (side, lean) => (lean && side === lean ? ' lean' : '');
+  const hot = (side, lean) => (lean && side === lean.side ? ` lean ${lean.kind}` : '');
+
+  function favSide(m) {
+    const s = m.spread;
+    if (s && s.now != null && s.now !== 0) return s.now < 0 ? 'a' : 'b';
+    const x = m.ml;
+    if (x && x.a.now != null && x.b && x.b.now != null && x.a.now !== x.b.now) return cents(x.a.now) < cents(x.b.now) ? 'a' : 'b';
+    return null;
+  }
 
   function spreadText(m, lean) {
     const s = m.spread;
@@ -128,8 +136,8 @@
     const move = d === 0
       ? 'no move'
       : d < 0
-        ? `<b class="mv fav${hot(toward, lean)}">−${Math.abs(d)} fav</b>`
-        : `<b class="mv dog${hot(toward, lean)}">+${d} dog</b>`;
+        ? `<b class="mv${hot(toward, lean)}">−${Math.abs(d)} fav</b>`
+        : `<b class="mv${hot(toward, lean)}">+${d} dog</b>`;
     return `<div><span class="lm-k">Spread</span> ${esc(fav)} ${line(open)} → ${line(now)} · ${move}</div>`;
   }
 
@@ -154,7 +162,9 @@
     const sa = score(m.a);
     const sb = score(m.b);
     if (Math.max(sa, sb) < 0.33 || sa === sb) return null;
-    return sa > sb ? 'a' : 'b';
+    const side = sa > sb ? 'a' : 'b';
+    const fav = favSide(m);
+    return fav ? { side, kind: side === fav ? 'fav' : 'dog' } : null;
   }
 
   function html(game) {
