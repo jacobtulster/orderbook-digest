@@ -1969,33 +1969,28 @@
     return { books, ml, spread, total, used };
   }
 
-  function bookPl(game, score, markets) {
-    return markets.used.reduce((n, b) => n + settle(b, score, game.sport), 0);
-  }
-
-  function worstScenario(game, score, names, markets) {
-    const map = heat.maps.get(game.key);
-    const result = (map && map.marketText) || marketText(game, markets.books, names);
-    const strike = map && Number.isFinite(map.line)
-      ? map.line
-      : (markets.total[0] && markets.total[0].strike);
-    if (!result) return Number.isFinite(strike) ? `${score.home + score.away > strike ? 'over' : 'under'} ${strike}` : '';
-    if (!Number.isFinite(strike)) return result;
-    const side = score.home + score.away > strike ? 'over' : 'under';
-    return `${result} and ${side} ${strike}`;
-  }
-
   function worstRemaining(game) {
-    const live = heat.scores.get(game.key) || ((heat.maps.get(game.key) || {}).live) || null;
+    const map = heat.maps.get(game.key) || null;
+    const live = heat.scores.get(game.key) || (map && map.live) || null;
     if (live && live.state === 'post') return null;
-    const markets = bookMarkets(game);
-    if (!markets) return null;
-    const names = halves(game.matchup) || { away: game.matchup, home: '' };
-    const scores = chanceModel(game, markets.books, names, live);
+    const names = (map && map.names) || halves(game.matchup) || { away: game.matchup, home: '' };
+    const label = `${(live && live.awayAbbr) || pretty(names.away)}–${(live && live.homeAbbr) || pretty(names.home)}`;
+    if (map && map.worst && Number.isFinite(map.worst.pl)) {
+      return {
+        key: game.key,
+        sport: sportKey(game.sport),
+        label,
+        scenario: bucketLabel(map, map.worst),
+        pl: map.worst.pl,
+      };
+    }
+    const books = heat.gameBooks.get(game.key) || [];
+    if (!books.length) return null;
+    const scores = chanceModel(game, books, names, live).filter((score) => score.p > 0);
     if (!scores.length) return null;
     let worst = null;
     for (const score of scores) {
-      const pl = bookPl(game, score, markets);
+      const pl = books.reduce((n, book) => n + settle(book, score, game.sport), 0);
       if (!worst || pl < worst.pl - 0.5 || (Math.abs(pl - worst.pl) < 0.5 && score.p > worst.p)) {
         worst = { ...score, pl };
       }
@@ -2004,8 +1999,8 @@
     return {
       key: game.key,
       sport: sportKey(game.sport),
-      label: `${(live && live.awayAbbr) || pretty(names.away)}–${(live && live.homeAbbr) || pretty(names.home)}`,
-      scenario: worstScenario(game, worst, names, markets),
+      label,
+      scenario: '',
       pl: worst.pl,
     };
   }
