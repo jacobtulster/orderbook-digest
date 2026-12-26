@@ -1001,117 +1001,140 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
   .headline .big { font-size: 34px; }
 }
 
-.diamond-wrap { margin: 0 0 14px; }
+.diamond-wrap {
+  display: flex;
+  justify-content: center;
+  margin: 0 0 10px;
+}
 .diamond-card {
   --diamond-win: #3dde8a;
   --diamond-loss: #ff6b7a;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  padding: 8px 12px 8px;
+  width: min(98vw, 1280px, calc((100vh - 118px) * 1000 / 1100));
+  padding: 0;
+  background: transparent;
+  border: 0;
 }
-.diamond-head {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  align-items: flex-start;
-  flex-wrap: wrap;
+.diamond-stage {
+  position: relative;
+  width: 100%;
 }
-.diamond-card h2 {
+.diamond-total {
+  position: absolute;
+  top: 2%;
+  left: 1%;
+  z-index: 2;
   margin: 0;
-  font-size: 10px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: clamp(26px, 4.2vw, 48px);
+  font-weight: 800;
+  letter-spacing: -0.05em;
+  line-height: 1;
+  cursor: pointer;
+  text-shadow: 0 2px 16px rgba(11, 15, 20, 0.9);
 }
-.diamond-sports { display: flex; flex-wrap: wrap; gap: 4px; }
-.diamond-sports .chip { font-size: 10px; padding: 2px 7px; }
-.diamond-total { margin: 4px 0 0; font-size: 18px; font-weight: 800; letter-spacing: -0.04em; }
-.diamond-sub, .diamond-note, .diamond-copy, .diamond-hint, .diamond-empty {
-  margin: 2px 0 0;
+.diamond-empty {
+  margin: 0;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 13px;
+  text-align: center;
 }
 .diamond-sports-pl {
+  position: absolute;
+  top: 2.4%;
+  right: 1%;
+  z-index: 2;
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
   list-style: none;
   padding: 0;
-  margin: 4px 0 0;
+  margin: 0;
+  max-width: 28%;
 }
-.diamond-sports-pl li {
+.diamond-sport {
   border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--text);
   border-radius: 999px;
-  padding: 2px 7px;
-  font-size: 10px;
+  padding: 5px 10px;
+  font: inherit;
+  font-size: 13px;
   font-weight: 700;
+  cursor: pointer;
 }
-.diamond-copy { border-bottom: 1px solid var(--line); padding-bottom: 6px; margin-top: 6px; }
-.diamond-toolbar, .diamond-tools {
-  display: flex;
-  justify-content: space-between;
-  gap: 6px;
-  align-items: center;
-  margin-top: 6px;
+.diamond-sport.on {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
 }
-.diamond-toolbar h3 { margin: 0; font-size: 12px; }
-.diamond-mode {
-  border: 1px solid var(--line);
-  background: rgba(125, 211, 252, 0.12);
-  color: var(--accent);
-  border-radius: 6px;
-  padding: 3px 7px;
-  font-size: 10px;
-  font-weight: 700;
-}
-.diamond-tools { color: var(--muted); font-size: 10px; }
-.diamond-zoom { display: flex; gap: 4px; }
-.diamond-zoom button, .diamond-close {
+.diamond-close {
   border: 1px solid var(--line);
   background: var(--card-2);
   color: var(--text);
   border-radius: 6px;
-  min-width: 22px;
-  height: 22px;
+  min-width: 28px;
+  height: 28px;
   font-weight: 800;
 }
-.diamond-scroll {
-  margin: 8px auto 0;
-  max-width: 340px;
-  max-height: 380px;
-  overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #0c1016;
-}
-.diamond-svg { display: block; height: auto; }
+.diamond-svg { display: block; width: 100%; height: auto; }
 .diamond-svg path, .diamond-svg > line, .diamond-svg > circle, .diamond-svg > g:not(.diamond-point) { pointer-events: none; }
 .diamond-svg > g.diamond-point { cursor: pointer; pointer-events: auto; }
 .diamond-detail {
   margin-top: 8px;
   border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 8px;
+  border-radius: 12px;
+  padding: 10px;
   display: grid;
-  gap: 6px;
+  gap: 8px;
+  background: var(--card);
 }
-.diamond-detail h4 { margin: 0; font-size: 12px; }
-.diamond-detail p { margin: 2px 0 0; color: var(--muted); font-size: 10px; }
-.diamond-detail > div:first-child { display: flex; justify-content: space-between; gap: 8px; }
+.diamond-detail h4 { margin: 0; font-size: 14px; }
+.diamond-detail p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+.diamond-detail-head { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
+.diamond-close { padding: 0 10px; cursor: pointer; }
 .diamond-split {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
+  gap: 8px;
 }
 .diamond-split div {
   border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 6px;
+  border-radius: 10px;
+  padding: 8px;
   background: var(--bg-2);
 }
-.diamond-split span { display: block; color: var(--muted); font-size: 10px; }
-.diamond-split b { display: block; margin-top: 2px; font-size: 13px; }
+.diamond-split span { display: block; color: var(--muted); font-size: 11px; }
+.diamond-split b { display: block; margin-top: 3px; font-size: 16px; }
 @media (max-width: 720px) {
+  .diamond-card { width: 100%; }
+  .diamond-stage {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .diamond-total,
+  .diamond-sports-pl {
+    position: static;
+    max-width: none;
+  }
+  .diamond-total {
+    order: 0;
+    font-size: clamp(28px, 9vw, 36px);
+    text-shadow: none;
+  }
+  .diamond-sports-pl {
+    order: 1;
+    flex-direction: row;
+    justify-content: center;
+    margin: 6px 0 4px;
+    gap: 6px;
+  }
+  .diamond-svg { order: 2; width: 100%; }
+  .diamond-sport { font-size: 12px; padding: 4px 9px; }
   .diamond-split { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 

@@ -48,7 +48,6 @@
     sort: 'close',
     diamondSport: 'all',
     diamondPick: '',
-    diamondZoom: 0,
   };
 
   const US_LEAGUES = [
@@ -1878,7 +1877,6 @@
     return web === url ? [url] : [web, url];
   }
 
-  const DIAMOND_ZOOM = [0, 420, 620, 860];
   const DIAMOND = { mid: 500, step: 220 };
 
   function bookMoney(n) {
@@ -2025,26 +2023,21 @@
     return visibleGames()
       .map(settledBooks)
       .filter((row) => row && row.handle > 0)
-      .filter((row) => heat.diamondSport === 'all' || row.sport === heat.diamondSport)
       .sort((a, b) => Math.abs(b.result) - Math.abs(a.result));
   }
 
   function diamondHtml() {
-    const rows = diamondRows();
-    const sports = [...new Set(visibleGames().map((game) => sportKey(game.sport)))];
-    const handle = rows.reduce((n, row) => n + row.handle, 0);
+    const allRows = diamondRows();
+    const rows = allRows.filter((row) => heat.diamondSport === 'all' || row.sport === heat.diamondSport);
     const result = rows.reduce((n, row) => n + row.result, 0);
-    const hold = handle ? (result / handle) * 100 : 0;
-    const bySport = [...new Set(rows.map((row) => row.sport))].map((sport) => ({
+    const bySport = [...new Set(allRows.map((row) => row.sport))].map((sport) => ({
       sport,
-      result: rows.filter((row) => row.sport === sport).reduce((n, row) => n + row.result, 0),
+      result: allRows.filter((row) => row.sport === sport).reduce((n, row) => n + row.result, 0),
     })).sort((a, b) => b.result - a.result);
     const points = diamondPoints(rows);
     const pick = points.find((row) => row.key === heat.diamondPick) || null;
-    const zoom = DIAMOND_ZOOM[heat.diamondZoom] ?? 720;
     const maxAbs = Math.max(0, ...rows.map((row) => Math.abs(row.result)));
     const maxBet = Math.max(0, ...rows.map((row) => row.handle));
-    const chips = ['all', ...sports].map((sport) => `<button type="button" class="chip${heat.diamondSport === sport ? ' on' : ''}" data-diamond-sport="${esc(sport)}">${sport === 'all' ? 'All sports' : esc(sportName(sport))}</button>`).join('');
     const markers = points.map((point) => {
       const tone = point.result < 0 ? 'var(--diamond-loss)' : 'var(--diamond-win)';
       const span = point.teams.length * point.size + (point.teams.length - 1) * 4;
@@ -2061,38 +2054,22 @@
       </g>`;
     }).join('');
     const detail = pick ? `<div class="diamond-detail">
-      <div><h4>${esc(pick.teams[0].name)} vs ${esc(pick.teams[1].name)}</h4><p>${esc(bookCash(pick.handle))} wagered · Final ${pick.score.away}–${pick.score.home}</p></div>
-      <button type="button" class="diamond-close" data-diamond-pick="">Close</button>
+      <div class="diamond-detail-head">
+        <div><h4>${esc(pick.teams[0].name)} vs ${esc(pick.teams[1].name)}</h4><p>${esc(bookCash(pick.handle))} wagered · Final ${pick.score.away}–${pick.score.home}</p></div>
+        <button type="button" class="diamond-close" data-diamond-pick="">Close</button>
+      </div>
       <div class="diamond-split">
         <div><span>Moneyline</span><b class="${pick.moneylineResult < 0 ? 'down' : 'up'}">${pick.moneylineResult == null ? '—' : bookMoney(pick.moneylineResult)}</b></div>
         <div><span>Spread</span><b class="${pick.spreadResult < 0 ? 'down' : 'up'}">${pick.spreadResult == null ? '—' : bookMoney(pick.spreadResult)}</b></div>
         <div><span>Total</span><b class="${pick.totalResult < 0 ? 'down' : 'up'}">${pick.totalResult == null ? '—' : bookMoney(pick.totalResult)}</b></div>
         <div><span>Book Results</span><b class="${pick.result < 0 ? 'down' : 'up'}">${bookMoney(pick.result)}</b></div>
       </div>
-    </div>` : `<p class="diamond-hint">Tap a team's logo or game marker to see Moneyline, Spread, Total and combined Book Results.</p>`;
+    </div>` : '';
     return `<section class="diamond-card">
-      <div class="diamond-head">
-        <h2>Book Results</h2>
-        <div class="diamond-sports">${chips}</div>
-      </div>
-      ${rows.length ? `<p class="diamond-total ${result < 0 ? 'down' : 'up'}">${bookMoney(result)}</p>
-      <p class="diamond-sub">on ${esc(bookCash(handle))} bet · ${rows.length} ${rows.length === 1 ? 'game' : 'games'} · ${hold.toFixed(1)}% hold</p>
-      <p class="diamond-note">${rows.length} finalized ${rows.length === 1 ? 'game' : 'games'} · final score settled on main Moneyline, Spread and Total</p>
-      <ul class="diamond-sports-pl">${bySport.map((row) => `<li>${esc(sportName(row.sport))} <span class="${row.result < 0 ? 'down' : 'up'}">${bookMoney(row.result)}</span></li>`).join('')}</ul>
-      <p class="diamond-copy">Book Results uses main Moneyline + main Spread + main Total P/L from the counted Kalshi and Polymarket trades, settled on the final score.</p>
-      <div class="diamond-toolbar">
-        <h3>Book result by game</h3>
-        <span class="diamond-mode">$ result</span>
-      </div>
-      <div class="diamond-tools">
-        <span>Updated ${heat.updatedAt ? new Date(heat.updatedAt).toLocaleTimeString() : 'just now'}</span>
-        <span class="diamond-zoom">
-          <button type="button" data-diamond-zoom="-1" ${heat.diamondZoom <= 0 ? 'disabled' : ''} aria-label="Make graph smaller">−</button>
-          <button type="button" data-diamond-zoom="1" ${heat.diamondZoom >= DIAMOND_ZOOM.length - 1 ? 'disabled' : ''} aria-label="Make graph bigger">+</button>
-        </span>
-      </div>
-      <div class="diamond-scroll" tabindex="0" role="region" aria-label="Book results by game. Drag to move around the graph.">
-        <svg viewBox="0 -50 1000 1100" style="width:max(100%, ${zoom || 0}px)" class="diamond-svg" role="group" aria-label="Finished games by money won or lost">
+      ${rows.length ? `<div class="diamond-stage">
+        <button type="button" class="diamond-total ${result < 0 ? 'down' : 'up'}" data-diamond-sport="all" aria-label="Book results ${esc(bookMoney(result))}. Show all sports.">${bookMoney(result)}</button>
+        <ul class="diamond-sports-pl">${bySport.map((row) => `<li><button type="button" class="diamond-sport${heat.diamondSport === row.sport ? ' on' : ''}" data-diamond-sport="${esc(row.sport)}">${esc(sportName(row.sport))} <span class="${row.result < 0 ? 'down' : 'up'}">${bookMoney(row.result)}</span></button></li>`).join('')}</ul>
+        <svg viewBox="0 -50 1000 1100" class="diamond-svg" role="group" aria-label="Finished games by money won or lost">
           <path d="M500 60L720 280L500 500L280 280Z" fill="var(--diamond-win)" fill-opacity="0.16"></path>
           <path d="M280 280L500 500L280 720L60 500Z" fill="var(--diamond-win)" fill-opacity="0.07"></path>
           <path d="M720 280L940 500L720 720L500 500Z" fill="var(--diamond-loss)" fill-opacity="0.16"></path>
@@ -2118,26 +2095,13 @@
           ${markers}
         </svg>
       </div>
-      ${detail}
-      <p class="diamond-hint">${rows.length} finished ${rows.length === 1 ? 'game' : 'games'} · Logos grow with the size of the win or loss · Drag to move around, or use the zoom buttons</p>` : `<p class="diamond-empty">No finished games have a final score yet.</p>`}
+      ${detail}` : `<p class="diamond-empty">No finished games have a final score yet.</p>`}
     </section>`;
   }
 
   function renderDiamond() {
     if (!diamond) return;
-    const prev = diamond.querySelector('.diamond-scroll');
-    const top = prev ? prev.scrollTop : null;
-    const left = prev ? prev.scrollLeft : null;
     diamond.innerHTML = diamondHtml();
-    const next = diamond.querySelector('.diamond-scroll');
-    if (!next) return;
-    if (top != null) {
-      next.scrollTop = top;
-      next.scrollLeft = left;
-    } else {
-      next.scrollLeft = (next.scrollWidth - next.clientWidth) / 2;
-      next.scrollTop = (next.scrollHeight - next.clientHeight) / 2;
-    }
   }
 
   function render() {
@@ -2328,14 +2292,9 @@
     diamond.addEventListener('click', (event) => {
       const sport = event.target.closest('[data-diamond-sport]');
       if (sport) {
-        heat.diamondSport = sport.dataset.diamondSport;
+        const next = sport.dataset.diamondSport;
+        heat.diamondSport = heat.diamondSport === next && next !== 'all' ? 'all' : next;
         heat.diamondPick = '';
-        renderDiamond();
-        return;
-      }
-      const zoom = event.target.closest('[data-diamond-zoom]');
-      if (zoom) {
-        heat.diamondZoom = Math.max(0, Math.min(DIAMOND_ZOOM.length - 1, heat.diamondZoom + Number(zoom.dataset.diamondZoom)));
         renderDiamond();
         return;
       }
