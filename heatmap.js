@@ -1610,6 +1610,7 @@
   function gameClock(game) {
     const map = heat.maps.get(game.key);
     if (map && map.live && map.live.state === 'in') return Date.now();
+    if (map && map.live && Number.isFinite(map.live.startMs)) return map.live.startMs;
     if (Number.isFinite(game.startMs)) return game.startMs;
     return Number.POSITIVE_INFINITY;
   }
@@ -1680,7 +1681,7 @@
   async function refreshSlate() {
     const data = await getJson(`${FEED}/digest?t=${Date.now()}`);
     const digest = groupDigest(data.alerts);
-    const games = [];
+    const games = heat.games.slice();
     for (const game of digest) {
       game.pregameLine = digestSpread(game);
       mergeGame(games, game);
@@ -1719,7 +1720,8 @@
       }
       heat.gameBooks.set(game.key, books);
       try {
-        heat.maps.set(game.key, buildMap(game, books, heat.scores.get(game.key) || null));
+        const live = heat.scores.get(game.key) || ((heat.maps.get(game.key) || {}).live) || null;
+        heat.maps.set(game.key, buildMap(game, books, live));
         heat.primed.add(game.key);
       } catch (err) {
         heat.maps.set(game.key, { error: err.message || 'Could not build this map' });
@@ -1785,7 +1787,7 @@
 
   async function refreshScores() {
     if (!heat.games.length) return;
-    for (const game of visibleGames()) {
+    for (const game of heat.games) {
       const books = heat.gameBooks.get(game.key);
       if (!books || !books.length) continue;
       const live = await espnLive(game);
