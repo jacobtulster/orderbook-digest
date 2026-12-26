@@ -561,6 +561,10 @@
     return { maxScore: 70, maxMargin: 45, maxTotal: 100 };
   }
 
+  function tiesAllowed(sport) {
+    return sport === 'NFL' || sport === 'SOCCER' || sport === 'MLS';
+  }
+
   function stillPossible(score, live) {
     if (!live || live.away == null || live.home == null) return true;
     if (live.state === 'post') return score.away === live.away && score.home === live.home;
@@ -687,9 +691,13 @@
       };
       let homeLeft = pHome / z;
       let awayLeft = pAway / z;
-      marginP[0] = 0.01;
-      homeLeft -= 0.005;
-      awayLeft -= 0.005;
+      if (tiesAllowed(game.sport)) {
+        marginP[0] = 0.01;
+        homeLeft -= 0.005;
+        awayLeft -= 0.005;
+      } else {
+        marginP[0] = 0;
+      }
       for (let m = 1; m <= range.maxMargin; m += 1) {
         const nextHome = m === range.maxMargin ? 0 : cover(homeSpreads, m + 0.5, homeLeft * 0.55);
         const nextAway = m === range.maxMargin ? 0 : cover(awaySpreads, m + 0.5, awayLeft * 0.55);
@@ -708,6 +716,8 @@
     for (let away = 0; away <= range.maxScore; away += 1) {
       for (let home = 0; home <= range.maxScore; home += 1) {
         const score = { away, home, total: away + home, marginHome: home - away };
+        const finalTie = !!(live && live.state === 'post' && Number(live.away) === Number(live.home));
+        if (!tiesAllowed(game.sport) && score.home === score.away && !finalTie) continue;
         if (constrain && !stillPossible(score, live)) continue;
         if (Math.abs(score.marginHome) > range.maxMargin || score.total > range.maxTotal) continue;
         const p = (marginP[score.marginHome] || 0) * (totalP[score.total] || 0);
@@ -1041,12 +1051,15 @@
         const cut = Math.max(1, Math.floor(points));
         const margin = (s) => (fav.side === 'home' ? s.marginHome : -s.marginHome);
         const close = cut === 1 ? `${pretty(fav.name)} win by 1` : `${pretty(fav.name)} win by 1-${cut}`;
-        return [
+        const rows = [
           { id: 'favCover', label: `${pretty(fav.name)} win by ${cut + 1} or more`, test: (s) => margin(s) >= cut + 1 },
           { id: 'favClose', label: close, test: (s) => margin(s) >= 1 && margin(s) <= cut },
-          { id: 'tie', label: 'Tie', test: (s) => s.home === s.away },
-          { id: 'dog', label: `${pretty(fav.dog)} win`, test: (s) => margin(s) < 0 },
         ];
+        if (tiesAllowed(game.sport) || (live && live.state === 'post' && Number(live.away) === Number(live.home))) {
+          rows.push({ id: 'tie', label: 'Tie', test: (s) => s.home === s.away });
+        }
+        rows.push({ id: 'dog', label: `${pretty(fav.dog)} win`, test: (s) => margin(s) < 0 });
+        return rows;
       })();
     const midTotal = Math.max(0, Math.floor(line));
     const lowCut = soccer || game.sport === 'NHL' ? midTotal - 1 : Math.floor(line - 3);
