@@ -1,0 +1,65 @@
+name: Publish live scores
+
+on:
+  schedule:
+    - cron: "* * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/publish_live.py"
+      - "scripts/heat_cache.py"
+      - ".github/workflows/live.yml"
+      - "heatmap.js"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-live
+  cancel-in-progress: true
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Publish ESPN live scores
+        run: python scripts/publish_live.py
+
+      - name: Commit live scores
+        run: |
+          set -euo pipefail
+          git config user.name "orderbook-heat-bot"
+          git config user.email "orderbook-heat-bot@users.noreply.github.com"
+          branch="${GITHUB_REF_NAME}"
+
+          try_commit_push() {
+            git add heat/live.json
+            if git diff --staged --quiet; then
+              echo "No live-score changes."
+              return 0
+            fi
+            git commit -m "chore: update live scores"
+            git push origin "HEAD:${branch}"
+          }
+
+          if try_commit_push; then
+            exit 0
+          fi
+
+          for attempt in 1 2 3 4 5; do
+            echo "Push rejected (attempt ${attempt}/5); re-running from origin/${branch}..."
+            git fetch origin "${branch}"
+            git reset --hard "origin/${branch}"
+            python scripts/publish_live.py
+            if try_commit_push; then
+              exit 0
+            fi
+            sleep $((attempt * 2))
+          done
+          echo "Failed to push live scores"
+          exit 1

@@ -44,6 +44,7 @@
     slateAt: 0,
     fourcaster: new Map(),
     bookCache: null,
+    liveCache: null,
     sort: 'close',
     diamondSport: 'all',
     diamondPick: '',
@@ -169,6 +170,17 @@
       book.primed = true;
       return book;
     });
+  }
+
+  async function loadLiveCache() {
+    try {
+      const snap = await getJson(`heat/live.json?t=${Date.now()}`, 1);
+      if (snap && snap.games) {
+        heat.liveCache = snap;
+        return snap;
+      }
+    } catch { /* live scores are optional until the publisher writes them */ }
+    return heat.liveCache || null;
   }
 
   async function loadBookCache() {
@@ -1172,9 +1184,24 @@
     return -1;
   }
 
+  function livePoints(live) {
+    return (Number(live && live.away) || 0) + (Number(live && live.home) || 0);
+  }
+
+  function fresherLive(prev, next) {
+    if (!next) return prev || null;
+    if (!prev) return next;
+    if (liveRank(next) !== liveRank(prev)) return liveRank(next) > liveRank(prev) ? next : prev;
+    const prevAt = Date.parse(prev.updatedAt || '') || 0;
+    const nextAt = Date.parse(next.updatedAt || '') || 0;
+    if (prevAt && nextAt && prevAt !== nextAt) return nextAt > prevAt ? next : prev;
+    if (livePoints(next) !== livePoints(prev)) return livePoints(next) > livePoints(prev) ? next : prev;
+    return next;
+  }
+
   function rememberLive(game, live) {
     const prev = heat.scores.get(game.key) || ((heat.maps.get(game.key) || {}).live) || null;
-    const kept = liveRank(prev) > liveRank(live) ? prev : (live || prev);
+    const kept = fresherLive(prev, live);
     if (kept) {
       heat.scores.set(game.key, kept);
       if (Number.isFinite(kept.startMs)) game.startMs = kept.startMs;
@@ -1192,7 +1219,9 @@
 
   function cacheLive(game) {
     const row = cacheRow(game);
-    return row && row.live ? row.live : null;
+    const bookLive = row && row.live ? row.live : null;
+    const published = heat.liveCache && heat.liveCache.games ? heat.liveCache.games[game.key] : null;
+    return fresherLive(bookLive, published);
   }
 
   async function espnLive(game) {
@@ -2051,6 +2080,7 @@
 
   async function paintFromCache() {
     const snap = await loadBookCache();
+    await loadLiveCache();
     if (!snap) return false;
     for (const row of snap.games || []) {
       mergeGame(heat.games, {
@@ -2144,6 +2174,7 @@
     if (!heat.games.length || heat.scoring) return;
     heat.scoring = true;
     try {
+    await loadLiveCache();
     for (const game of heat.games) {
       const books = heat.gameBooks.get(game.key);
       if (!books || !books.length) continue;

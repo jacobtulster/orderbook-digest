@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 OUT = os.path.join(ROOT, "heat", "books.json")
 STATE = os.path.join(ROOT, "heat", "state.json")
+LIVE = os.path.join(ROOT, "heat", "live.json")
 KALSHI = "https://api.elections.kalshi.com/trade-api/v2"
 GAMMA = "https://gamma-api.polymarket.com"
 POLY = "https://data-api.polymarket.com/v2"
@@ -203,10 +204,19 @@ def match_live(game, boards):
     return live
 
 
+def live_points(live):
+    try:
+        return int(live.get("away") or 0) + int(live.get("home") or 0)
+    except Exception:
+        return 0
+
+
 def keep_live(previous, current):
     prev_rank = STATE_RANK.get((previous or {}).get("state"), -1)
     next_rank = STATE_RANK.get((current or {}).get("state"), -1)
     if previous and prev_rank > next_rank:
+        return previous
+    if previous and current and prev_rank == next_rank and live_points(previous) > live_points(current):
         return previous
     return current or previous
 
@@ -824,6 +834,25 @@ def publish(games, building):
         _state.update(payload)
 
 
+def write_live(games, boards):
+    stamp = datetime.now(timezone.utc).isoformat()
+    lives = {}
+    for row in games or []:
+        live = match_live(row, boards) or row.get("live")
+        if not live:
+            continue
+        item = dict(live)
+        item["updatedAt"] = stamp
+        lives[row["key"]] = item
+    payload = {"updatedAt": stamp, "games": lives}
+    os.makedirs(os.path.dirname(LIVE), exist_ok=True)
+    tmp = LIVE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh)
+    os.replace(tmp, LIVE)
+    return payload
+
+
 def publish_lives():
     boards = load_scoreboards()
     games = []
@@ -831,6 +860,7 @@ def publish_lives():
         games.append(apply_live(dict(row), boards, row))
     if games:
         publish(games, bool(_state.get("building")))
+        write_live(games, boards)
     return boards
 
 
@@ -893,7 +923,10 @@ def cycle():
         mode = "refresh" if refreshing else "count"
         print(f"heat cache {mode} {len(done)}/{len(found)} {game['matchup']} books {len(books)}", flush=True)
     _ready_once = True
+    boards = load_scoreboards()
+    done = [apply_live(dict(row), boards, row) for row in done]
     publish(done, False)
+    write_live(done, boards)
     save_state()
 
 
