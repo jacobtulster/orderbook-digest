@@ -279,32 +279,46 @@ h1 {
 }
 
 .card[data-sport="NBA"],
+.heat-card[data-sport="NBA"],
 .chip[data-sport="NBA"] { --pill: #ff9f43; --pill-ink: #3a1600; }
 .card[data-sport="NCAAB"],
+.heat-card[data-sport="NCAAB"],
 .chip[data-sport="NCAAB"] { --pill: #b388ff; --pill-ink: #22084a; }
 .card[data-sport="WNBA"],
+.heat-card[data-sport="WNBA"],
 .chip[data-sport="WNBA"] { --pill: #ff6ec7; --pill-ink: #4a0830; }
 .card[data-sport="NFL"],
+.heat-card[data-sport="NFL"],
 .chip[data-sport="NFL"] { --pill: #ffe14a; --pill-ink: #3a2e00; }
 .card[data-sport="NCAAF"],
+.heat-card[data-sport="NCAAF"],
 .chip[data-sport="NCAAF"] { --pill: #ffb347; --pill-ink: #3d2200; }
 .card[data-sport="NHL"],
+.heat-card[data-sport="NHL"],
 .chip[data-sport="NHL"] { --pill: #5ce1ff; --pill-ink: #003544; }
 .card[data-sport="MLB"],
+.heat-card[data-sport="MLB"],
 .chip[data-sport="MLB"] { --pill: #ff5d8f; --pill-ink: #4a061c; }
 .card[data-sport="UFC"],
+.heat-card[data-sport="UFC"],
 .chip[data-sport="UFC"] { --pill: #ff4d4d; --pill-ink: #4a0000; }
 .card[data-sport="BOXING"],
+.heat-card[data-sport="BOXING"],
 .chip[data-sport="BOXING"] { --pill: #d16bff; --pill-ink: #32084a; }
 .card[data-sport="ATP"],
+.heat-card[data-sport="ATP"],
 .chip[data-sport="ATP"] { --pill: #d4ff4a; --pill-ink: #243800; }
 .card[data-sport="WTA"],
+.heat-card[data-sport="WTA"],
 .chip[data-sport="WTA"] { --pill: #4dffd2; --pill-ink: #00382c; }
 .card[data-sport="TENNIS"],
+.heat-card[data-sport="TENNIS"],
 .chip[data-sport="TENNIS"] { --pill: #9dff6b; --pill-ink: #143800; }
 .card[data-sport="SOCCER"],
+.heat-card[data-sport="SOCCER"],
 .chip[data-sport="SOCCER"] { --pill: #3dff8a; --pill-ink: #00381a; }
 .card[data-sport="MLS"],
+.heat-card[data-sport="MLS"],
 .chip[data-sport="MLS"] { --pill: #4dffe8; --pill-ink: #003833; }
 
 .chip[data-sport]:not([data-sport="all"]) {
@@ -987,6 +1001,119 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
   .headline .big { font-size: 34px; }
 }
 
+.diamond-wrap { margin: 0 0 14px; }
+.diamond-card {
+  --diamond-win: #3dde8a;
+  --diamond-loss: #ff6b7a;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 16px 16px 14px;
+}
+.diamond-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.diamond-card h2 {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.diamond-sports { display: flex; flex-wrap: wrap; gap: 6px; }
+.diamond-total { margin: 12px 0 0; font-size: 32px; font-weight: 800; letter-spacing: -0.04em; }
+.diamond-sub, .diamond-note, .diamond-copy, .diamond-hint, .diamond-empty {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.diamond-sports-pl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+}
+.diamond-sports-pl li {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.diamond-copy { border-bottom: 1px solid var(--line); padding-bottom: 12px; margin-top: 12px; }
+.diamond-toolbar, .diamond-tools {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+}
+.diamond-toolbar h3 { margin: 0; font-size: 14px; }
+.diamond-mode {
+  border: 1px solid var(--line);
+  background: rgba(125, 211, 252, 0.12);
+  color: var(--accent);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.diamond-tools { color: var(--muted); font-size: 11px; }
+.diamond-zoom { display: flex; gap: 6px; }
+.diamond-zoom button, .diamond-close {
+  border: 1px solid var(--line);
+  background: var(--card-2);
+  color: var(--text);
+  border-radius: 8px;
+  min-width: 28px;
+  height: 28px;
+  font-weight: 800;
+}
+.diamond-scroll {
+  margin: 12px auto 0;
+  max-width: 820px;
+  max-height: min(80vh, 900px);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #0c1016;
+}
+.diamond-svg { display: block; height: auto; }
+.diamond-svg path, .diamond-svg > line, .diamond-svg > circle, .diamond-svg > g:not(.diamond-point) { pointer-events: none; }
+.diamond-svg > g.diamond-point { cursor: pointer; pointer-events: auto; }
+.diamond-detail {
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+}
+.diamond-detail h4 { margin: 0; font-size: 14px; }
+.diamond-detail p { margin: 2px 0 0; color: var(--muted); font-size: 11px; }
+.diamond-detail > div:first-child { display: flex; justify-content: space-between; gap: 8px; }
+.diamond-split {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.diamond-split div {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px;
+  background: var(--bg-2);
+}
+.diamond-split span { display: block; color: var(--muted); font-size: 11px; }
+.diamond-split b { display: block; margin-top: 4px; font-size: 16px; }
+@media (max-width: 720px) {
+  .diamond-split { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 .heat-sort {
   display: flex;
   flex-wrap: wrap;
@@ -1084,7 +1211,7 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
 }
 
 .heat-c b { font-size: 14px; }
-.heat-c small { font-size: 8px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: #f5c542; }
+.heat-c small { font-size: 8px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: #f5c542; line-height: 1.15; }
 .heat-c.mark { outline: 1px solid rgba(245, 197, 66, 0.8); }
 .heat-c.dead, .heat-full .dead { opacity: 0.62; }
 

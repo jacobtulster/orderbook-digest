@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
   <meta http-equiv="Cache-Control" content="no-cache">
-  <link rel="stylesheet" href="styles.css?v=40">
+  <link rel="stylesheet" href="styles.css?v=45">
 </head>
 <body>
   <div class="page">
@@ -76,6 +76,7 @@
 
     <section id="heatView" class="heat" hidden aria-label="Heat Map">
       <p id="heatNote" class="status-line">Loading house heat maps…</p>
+      <div id="heatDiamond" class="diamond-wrap" aria-label="Book result by game"></div>
       <div id="heatSort" class="heat-sort" role="group" aria-label="Heat map sort">
         <button type="button" class="chip on" data-sort="close">Closest to Game</button>
         <button type="button" class="chip" data-sort="volume">Highest Volume</button>
@@ -101,11 +102,11 @@
       </div>
     </section>
   </div>
-  <script src="roi-core.js?v=4"></script>
+  <script src="roi-core.js?v=5"></script>
   <script src="lines.js?v=5"></script>
   <script src="tv.js?v=2"></script>
   <script src="roi.js?v=9"></script>
-  <script src="heatmap.js?v=38"></script>
+  <script src="heatmap.js?v=43"></script>
   <script src="app.js?v=26"></script>
 </body>
 </html>

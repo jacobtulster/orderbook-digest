@@ -45,6 +45,9 @@
     fourcaster: new Map(),
     bookCache: null,
     sort: 'close',
+    diamondSport: 'all',
+    diamondPick: '',
+    diamondZoom: 1,
   };
 
   const US_LEAGUES = [
@@ -61,6 +64,7 @@
   const grid = document.getElementById('heatGrid');
   const note = document.getElementById('heatNote');
   const sortBar = document.getElementById('heatSort');
+  const diamond = document.getElementById('heatDiamond');
 
   const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const pretty = (text) => String(text || '').toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase()).replace(/\bVs\b/g, 'vs');
@@ -148,7 +152,7 @@
     const row = snap.games.find((g) => g.key === game.key)
       || snap.games.find((g) => sameMatch(game, g) || matchTitle(game, String(g.matchup || '').replace(/\s+VS\s+/i, ' vs ')));
     if (!row) return [];
-    if (Number.isFinite(row.startMs) && (!Number.isFinite(game.startMs) || game.sport === 'SOCCER' || game.sport === 'MLS')) game.startMs = row.startMs;
+    if (Number.isFinite(row.startMs) && !Number.isFinite(game.startMs)) game.startMs = row.startMs;
     return (row.books || []).map((raw) => {
       const book = emptyBook({
         ...raw,
@@ -976,8 +980,13 @@
       let pl = row.result + col.result;
       let badge = '';
       let shown = chance;
-      if (best && bandHas(row, best.marginHome) && bandHas(col, best.total)) { pl = best.pl; badge = "BOOK'S BEST"; shown = best.p; }
-      if (worst && bandHas(row, worst.marginHome) && bandHas(col, worst.total) && badge !== "BOOK'S BEST") { pl = worst.pl; badge = "BOOK'S WORST"; shown = worst.p; }
+      const isBest = !!(best && bandHas(row, best.marginHome) && bandHas(col, best.total));
+      const isWorst = !!(worst && bandHas(row, worst.marginHome) && bandHas(col, worst.total));
+      if (isBest && isWorst) {
+        badge = "BOOK'S BEST · BOOK'S WORST";
+        if (best.away === worst.away && best.home === worst.home) { pl = best.pl; shown = best.p; }
+      } else if (isBest) { pl = best.pl; badge = "BOOK'S BEST"; shown = best.p; }
+      else if (isWorst) { pl = worst.pl; badge = "BOOK'S WORST"; shown = worst.p; }
       return { pl, p: shown, n: hit.length, open: true, badge };
     }));
     const weight = source.reduce((n, score) => n + score.pl * score.p, 0);
@@ -1035,21 +1044,22 @@
         return [
           { id: 'favCover', label: `${pretty(fav.name)} win by ${cut + 1} or more`, test: (s) => margin(s) >= cut + 1 },
           { id: 'favClose', label: close, test: (s) => margin(s) >= 1 && margin(s) <= cut },
+          { id: 'tie', label: 'Tie', test: (s) => s.home === s.away },
           { id: 'dog', label: `${pretty(fav.dog)} win`, test: (s) => margin(s) < 0 },
         ];
       })();
-    const lowCut = soccer || game.sport === 'NHL' ? Math.max(0, Math.floor(line) - 1) : Math.floor(line - 3);
-    const midTotal = Math.floor(line);
+    const midTotal = Math.max(0, Math.floor(line));
+    const lowCut = soccer || game.sport === 'NHL' ? midTotal - 1 : Math.floor(line - 3);
     const cols = soccer || game.sport === 'NHL'
       ? [
-        { id: 'low', label: `${lowCut} or fewer`, test: (s) => s.total <= lowCut },
+        { id: 'low', label: lowCut < 0 ? 'Under' : `${lowCut} or fewer`, test: (s) => s.total < midTotal },
         { id: 'mid', label: `${midTotal}`, test: (s) => s.total === midTotal },
-        { id: 'high', label: `${midTotal + 1} or more`, test: (s) => s.total >= midTotal + 1 },
+        { id: 'high', label: `${midTotal + 1} or more`, test: (s) => s.total > midTotal },
       ]
       : [
         { id: 'low', label: `${lowCut} or fewer`, test: (s) => s.total <= lowCut },
-        { id: 'mid', label: `${lowCut + 1}–${Math.floor(line)}`, test: (s) => s.total > lowCut && s.total < line },
-        { id: 'high', label: `${Math.ceil(line)} or more`, test: (s) => s.total > line },
+        { id: 'mid', label: `${lowCut + 1}–${Math.floor(line)}`, test: (s) => s.total > lowCut && s.total <= line },
+        { id: 'high', label: `${Math.ceil(line) === line ? line + 1 : Math.ceil(line)} or more`, test: (s) => s.total > line },
       ];
     const cellPl = (rowsHit) => {
       if (!rowsHit.length) return null;
@@ -1057,17 +1067,39 @@
       if (weight) return rowsHit.reduce((n, s) => n + s.pl * s.p, 0) / weight;
       return rowsHit.reduce((n, s) => n + s.pl, 0) / rowsHit.length;
     };
-    const cells = rows.map((row) => cols.map((col) => {
-      const hitLive = scored.filter((s) => row.test(s) && col.test(s));
-      const hitAll = board.filter((s) => row.test(s) && col.test(s));
-      const p = hitLive.reduce((n, s) => n + s.p, 0);
-      const pl = hitLive.length ? cellPl(hitLive) : null;
-      return { pl, p, n: hitAll.length, open: hitLive.length > 0 };
-    }));
-    const rankSrc = scored.length ? scored : board;
+    const onGrid = (score) => rows.some((row) => row.test(score)) && cols.some((col) => col.test(score));
+    const pool = (scored.length ? scored : board).filter(onGrid);
+    const livePool = pool.filter((score) => score.p > 0);
+    const rankSrc = livePool.length ? livePool : pool;
     const ranked = rankSrc.slice().sort((a, b) => b.pl - a.pl || b.p - a.p);
     const best = ranked[0] || null;
     const worst = ranked[ranked.length - 1] || null;
+    const sameScore = (score, hit) => score && hit.away === score.away && hit.home === score.home;
+    const cells = rows.map((row) => cols.map((col) => {
+      const hitLive = scored.filter((s) => row.test(s) && col.test(s));
+      const hitAll = board.filter((s) => row.test(s) && col.test(s));
+      let p = hitLive.reduce((n, s) => n + s.p, 0);
+      let pl = hitLive.length ? cellPl(hitLive) : null;
+      let badge = '';
+      const isBest = pl != null && best && hitLive.some((score) => sameScore(best, score));
+      const isWorst = pl != null && worst && hitLive.some((score) => sameScore(worst, score));
+      if (isBest && isWorst) {
+        badge = "BOOK'S BEST · BOOK'S WORST";
+        if (sameScore(best, worst)) {
+          pl = best.pl;
+          p = best.p;
+        }
+      } else if (isBest) {
+        pl = best.pl;
+        p = best.p;
+        badge = "BOOK'S BEST";
+      } else if (isWorst) {
+        pl = worst.pl;
+        p = worst.p;
+        badge = "BOOK'S WORST";
+      }
+      return { pl, p, n: hitAll.length, open: hitLive.length > 0, badge };
+    }));
     const bestBand = best ? rankSrc.filter((s) => Math.abs(s.pl - best.pl) < 1) : [];
     const worstBand = worst ? rankSrc.filter((s) => Math.abs(s.pl - worst.pl) < 1) : [];
     const weight = scored.reduce((n, s) => n + s.pl * s.p, 0);
@@ -1120,22 +1152,54 @@
     return Math.max(map.peak || 0, board);
   }
 
+  function liveRank(live) {
+    if (!live) return -1;
+    if (live.state === 'post') return 2;
+    if (live.state === 'in') return 1;
+    if (live.state === 'pre') return 0;
+    return -1;
+  }
+
+  function rememberLive(game, live) {
+    const prev = heat.scores.get(game.key) || ((heat.maps.get(game.key) || {}).live) || null;
+    const kept = liveRank(prev) > liveRank(live) ? prev : (live || prev);
+    if (kept) {
+      heat.scores.set(game.key, kept);
+      if (Number.isFinite(kept.startMs)) game.startMs = kept.startMs;
+    }
+    return kept || null;
+  }
+
+  function cacheRow(game) {
+    const snap = heat.bookCache;
+    if (!snap || !Array.isArray(snap.games)) return null;
+    return snap.games.find((g) => g.key === game.key)
+      || snap.games.find((g) => sameMatch(game, g) || matchTitle(game, String(g.matchup || '').replace(/\s+VS\s+/i, ' vs ')))
+      || null;
+  }
+
+  function cacheLive(game) {
+    const row = cacheRow(game);
+    return row && row.live ? row.live : null;
+  }
+
   async function espnLive(game) {
-    if (!C.BOARDS[game.sport]) return heat.scores.get(game.key) || null;
+    const cached = rememberLive(game, cacheLive(game));
+    if (!C.BOARDS[game.sport]) return cached;
     const names = halves(game.matchup);
-    if (!names) return null;
+    if (!names) return cached;
     const dates = new Set(C.datesFor(Number.isFinite(game.startMs) ? game.startMs : Date.now()));
     dates.add(C.etDate(Date.now()));
     const events = [];
     for (const date of dates) {
-      try { events.push(...C.parseEvents(await getJson(C.scoreboardUrl(game.sport, date)))); } catch { /* keep going */ }
+      try { events.push(...C.parseEvents(await getJson(scoreboardFetchUrl(game.sport, date)))); } catch { /* keep going */ }
     }
     const start = Number.isFinite(game.startMs) ? game.startMs : Date.now();
     let hit = C.matchEvent({ ...names, start }, events);
     if (!hit) {
       hit = C.matchEvent({ ...names, start: Date.now() }, events);
     }
-    if (!hit) return heat.scores.get(game.key) || null;
+    if (!hit) return rememberLive(game, cached);
     const g = hit.g;
     const live = {
       state: g.state,
@@ -1145,14 +1209,17 @@
       away: hit.flipped ? g.homeScore : g.awayScore,
       home: hit.flipped ? g.awayScore : g.homeScore,
       half: /half|^ht\b/i.test(`${g.detail || ''} ${g.clock || ''}`),
+      awayAbbr: hit.flipped ? g.homeAbbr : g.awayAbbr,
+      homeAbbr: hit.flipped ? g.awayAbbr : g.homeAbbr,
+      awayLogo: hit.flipped ? g.homeLogo : g.awayLogo,
+      homeLogo: hit.flipped ? g.awayLogo : g.homeLogo,
     };
     const startMs = Date.parse(g.date);
     if (Number.isFinite(startMs)) {
       live.startMs = startMs;
       game.startMs = startMs;
     }
-    heat.scores.set(game.key, live);
-    return live;
+    return rememberLive(game, live);
   }
 
   function polyQuery(names) {
@@ -1358,8 +1425,9 @@
 
   function cardHtml(game) {
     const map = heat.maps.get(game.key);
-    if (!map) return `<article class="heat-card"><div class="heat-top"><div><span class="sport">${esc(game.sport)}</span>${startHtml(game)}<h2>${esc(pretty(game.matchup))}</h2><p class="heat-muted">${heat.bookCache && heat.bookCache.building ? 'Counting bets…' : 'Waiting for counted bets…'}</p></div></div></article>`;
-    if (map.error) return `<article class="heat-card"><div class="heat-top"><div><span class="sport">${esc(game.sport)}</span>${startHtml(game)}<h2>${esc(pretty(game.matchup))}</h2><p class="heat-muted">${esc(map.error)}</p></div></div></article>`;
+    const sport = String(game.sport || 'SPORT').replace(/[^A-Z0-9]/gi, '');
+    if (!map) return `<article class="heat-card" data-sport="${esc(sport)}"><div class="heat-top"><div><span class="sport">${esc(game.sport)}</span>${startHtml(game)}<h2>${esc(pretty(game.matchup))}</h2><p class="heat-muted">${heat.bookCache && heat.bookCache.building ? 'Counting bets…' : 'Waiting for counted bets…'}</p></div></div></article>`;
+    if (map.error) return `<article class="heat-card" data-sport="${esc(sport)}"><div class="heat-top"><div><span class="sport">${esc(game.sport)}</span>${startHtml(game)}<h2>${esc(pretty(game.matchup))}</h2><p class="heat-muted">${esc(map.error)}</p></div></div></article>`;
     const maxAbs = Math.max(...map.cells.flat().map((c) => Math.abs(c.pl || 0)), 1);
     const head = map.cols.map((c, i) => `<div class="heat-h">${esc(c.label)}<span>${pct(map.colChance[i])}</span></div>`).join('');
     const body = map.rows.map((row, i) => `<div class="heat-r">${esc(row.label)}<span>${pct(map.rowChance[i])}</span></div>${map.cells[i].map((cell) => {
@@ -1375,7 +1443,7 @@
     ].filter(Boolean).join(' · ');
     const bestText = map.best ? rangeLabel(map.bestBand, scorePick(game, map.best, map.names)) : '—';
     const worstText = map.worst ? rangeLabel(map.worstBand, scorePick(game, map.worst, map.names)) : '—';
-    return `<article class="heat-card${map.live && map.live.half ? ' half' : ''}${map.live && map.live.state === 'in' ? ' live' : ''}" data-key="${esc(game.key)}">
+    return `<article class="heat-card${map.live && map.live.half ? ' half' : ''}${map.live && map.live.state === 'in' ? ' live' : ''}" data-key="${esc(game.key)}" data-sport="${esc(sport)}">
       <div class="heat-top">
         <div>
           <span class="sport">${esc(game.sport)}</span>
@@ -1432,7 +1500,8 @@
     hit.alerts = [...(hit.alerts || []), ...(game.alerts || [])];
     if (game.url) hit.url = game.url;
     if (game.gameId) hit.gameId = game.gameId;
-    if (Number.isFinite(game.startMs) && (game.source !== 'kalshi' || !Number.isFinite(hit.startMs))) hit.startMs = game.startMs;
+    if (Number.isFinite(game.startMs) && game.source !== 'cache' && (game.source !== 'kalshi' || !Number.isFinite(hit.startMs))) hit.startMs = game.startMs;
+    if (Number.isFinite(game.startMs) && game.source === 'cache' && !Number.isFinite(hit.startMs)) hit.startMs = game.startMs;
     if (game.pregameLine && !hit.pregameLine) hit.pregameLine = game.pregameLine;
     if (Number.isFinite(game.mainAwaySpread) && !hit.liveLine) {
       hit.mainAwaySpread = game.mainAwaySpread;
@@ -1663,9 +1732,280 @@
     return games.sort((a, b) => finalsLast(a, b) || Math.abs(gameClock(a) - now) - Math.abs(gameClock(b) - now) || gameClock(a) - gameClock(b));
   }
 
+  function scoreboardFetchUrl(sport, date) {
+    const url = C.scoreboardUrl(sport, date);
+    if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
+      return `${location.origin}/proxy/espn?u=${encodeURIComponent(url)}`;
+    }
+    return url;
+  }
+
+  const DIAMOND_ZOOM = [0, 720, 940, 1200];
+  const DIAMOND = { mid: 500, step: 220 };
+
+  function bookMoney(n) {
+    const v = Number(n) || 0;
+    const sign = v > 0 ? '+' : v < 0 ? '−' : '';
+    const abs = Math.abs(v);
+    if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(1)}M`;
+    if (abs >= 1000) return `${sign}$${Math.round(abs / 1000)}K`;
+    return `${sign}$${Math.round(abs)}`;
+  }
+
+  function bookCash(n) {
+    return bookMoney(n).replace(/^\+/, '');
+  }
+
+  function sportKey(sport) {
+    return sport === 'MLS' ? 'SOCCER' : sport;
+  }
+
+  function sportName(sport) {
+    return ({
+      SOCCER: 'Soccer',
+      NCAAF: 'College Football',
+      NBA: 'NBA',
+      NFL: 'NFL',
+      NHL: 'NHL',
+      NCAAB: 'College Basketball',
+      MLB: 'MLB',
+      WNBA: 'WNBA',
+    })[sport] || sport;
+  }
+
+  function mainSpreadStrike(game, books) {
+    const rows = books.filter((b) => b.kind === 'spread' && Number.isFinite(b.strike));
+    if (!rows.length) return null;
+    const label = spreadLabel(game);
+    const hit = String(label || '').match(/([+-]?\d+(?:\.\d+)?)\s*$/);
+    const want = hit ? Math.abs(Number(hit[1])) : null;
+    if (Number.isFinite(want) && rows.some((b) => Math.abs(Math.abs(b.strike) - want) < 0.01)) return want;
+    const book = mainLine(books, 'spread');
+    return book && Number.isFinite(book.strike) ? Math.abs(book.strike) : null;
+  }
+
+  function settledBooks(game) {
+    const books = heat.gameBooks.get(game.key) || [];
+    const live = heat.scores.get(game.key) || ((heat.maps.get(game.key) || {}).live) || null;
+    if (!books.length || !live || live.state !== 'post' || live.away == null || live.home == null) return null;
+    const score = {
+      away: Number(live.away),
+      home: Number(live.home),
+      total: Number(live.away) + Number(live.home),
+      marginHome: Number(live.home) - Number(live.away),
+    };
+    const ml = books.filter((b) => b.kind === 'ml');
+    const spreadAt = mainSpreadStrike(game, books);
+    const spread = Number.isFinite(spreadAt)
+      ? books.filter((b) => b.kind === 'spread' && Number.isFinite(b.strike) && Math.abs(Math.abs(b.strike) - spreadAt) < 0.01)
+      : [];
+    const totalBook = game.sport === 'NFL' || game.sport === 'NCAAF' ? referenceTotalBook(books) : mainTotalBook(books);
+    const total = totalBook
+      ? books.filter((b) => b.kind === 'total' && Number.isFinite(b.strike) && Math.abs(b.strike - totalBook.strike) < 0.01)
+      : [];
+    const sum = (rows) => rows.reduce((n, b) => n + settle(b, score, game.sport), 0);
+    const handle = (rows) => rows.reduce((n, b) => n + (Number(b.dollars) || 0), 0);
+    const moneylineResult = ml.length ? sum(ml) : null;
+    const spreadResult = spread.length ? sum(spread) : null;
+    const totalResult = total.length ? sum(total) : null;
+    const used = [...ml, ...spread, ...total];
+    if (!used.length) return null;
+    const names = halves(game.matchup) || { away: game.matchup, home: '' };
+    return {
+      key: game.key,
+      sport: sportKey(game.sport),
+      result: (moneylineResult || 0) + (spreadResult || 0) + (totalResult || 0),
+      handle: handle(used),
+      moneylineResult,
+      spreadResult,
+      totalResult,
+      score,
+      live,
+      label: `${live.awayAbbr || pretty(names.away)}–${live.homeAbbr || pretty(names.home)}`,
+      teams: [
+        { name: pretty(names.away), abbr: live.awayAbbr || pretty(names.away), logo: live.awayLogo || '' },
+        { name: pretty(names.home), abbr: live.homeAbbr || pretty(names.home), logo: live.homeLogo || '' },
+      ],
+    };
+  }
+
+  function diamondPoints(rows) {
+    const maxHandle = Math.max(1, ...rows.map((row) => row.handle));
+    const maxAbs = Math.max(0.001, ...rows.map((row) => Math.abs(row.result)));
+    const points = rows.map((row) => {
+      const share = Math.abs(row.result) / maxAbs;
+      const money = 2 * Math.sqrt(row.handle / maxHandle) - 1;
+      const signed = Math.sign(row.result) * Math.sqrt(share);
+      const x = DIAMOND.mid + (money - signed) * DIAMOND.step;
+      const y = DIAMOND.mid - (money + signed) * DIAMOND.step;
+      const size = Math.round(44 + 36 * share);
+      const teams = Math.max(1, row.teams.length);
+      return {
+        ...row,
+        x, y, cx: x, cy: y, size, share,
+        text: bookMoney(row.result),
+        w: Math.max(teams * size + (teams - 1) * 4, 124) + 12,
+        h: size + 52,
+      };
+    });
+    for (let pass = 0; pass < 120; pass += 1) {
+      let moved = false;
+      for (let i = 0; i < points.length; i += 1) {
+        for (let j = i + 1; j < points.length; j += 1) {
+          const a = points[i];
+          const b = points[j];
+          const dx = b.cx - a.cx;
+          const dy = b.cy - a.cy;
+          const overlapX = (a.w + b.w) / 2 - Math.abs(dx);
+          const overlapY = (a.h + b.h) / 2 - Math.abs(dy);
+          if (overlapX <= 0 || overlapY <= 0) continue;
+          moved = true;
+          if (overlapX < overlapY) {
+            const dir = dx === 0 ? (j % 2 ? 1 : -1) : Math.sign(dx);
+            a.cx -= dir * overlapX / 2;
+            b.cx += dir * overlapX / 2;
+          } else {
+            const dir = dy === 0 ? (j % 2 ? 1 : -1) : Math.sign(dy);
+            a.cy -= dir * overlapY / 2;
+            b.cy += dir * overlapY / 2;
+          }
+        }
+      }
+      for (const point of points) {
+        const reach = Math.abs(point.cx - DIAMOND.mid) + Math.abs(point.cy - DIAMOND.mid);
+        if (reach > 400) {
+          point.cx = DIAMOND.mid + (point.cx - DIAMOND.mid) * 400 / reach;
+          point.cy = DIAMOND.mid + (point.cy - DIAMOND.mid) * 400 / reach;
+        }
+      }
+      if (!moved) break;
+    }
+    return points;
+  }
+
+  function diamondRows() {
+    return visibleGames()
+      .map(settledBooks)
+      .filter((row) => row && row.handle > 0)
+      .filter((row) => heat.diamondSport === 'all' || row.sport === heat.diamondSport)
+      .sort((a, b) => Math.abs(b.result) - Math.abs(a.result));
+  }
+
+  function diamondHtml() {
+    const rows = diamondRows();
+    const sports = [...new Set(visibleGames().map((game) => sportKey(game.sport)))];
+    const handle = rows.reduce((n, row) => n + row.handle, 0);
+    const result = rows.reduce((n, row) => n + row.result, 0);
+    const hold = handle ? (result / handle) * 100 : 0;
+    const bySport = [...new Set(rows.map((row) => row.sport))].map((sport) => ({
+      sport,
+      result: rows.filter((row) => row.sport === sport).reduce((n, row) => n + row.result, 0),
+    })).sort((a, b) => b.result - a.result);
+    const points = diamondPoints(rows);
+    const pick = points.find((row) => row.key === heat.diamondPick) || null;
+    const zoom = DIAMOND_ZOOM[heat.diamondZoom] ?? 720;
+    const maxAbs = Math.max(0, ...rows.map((row) => Math.abs(row.result)));
+    const maxBet = Math.max(0, ...rows.map((row) => row.handle));
+    const chips = ['all', ...sports].map((sport) => `<button type="button" class="chip${heat.diamondSport === sport ? ' on' : ''}" data-diamond-sport="${esc(sport)}">${sport === 'all' ? 'All sports' : esc(sportName(sport))}</button>`).join('');
+    const markers = points.map((point) => {
+      const tone = point.result < 0 ? 'var(--diamond-loss)' : 'var(--diamond-win)';
+      const span = point.teams.length * point.size + (point.teams.length - 1) * 4;
+      const badge = point.text.length * 15 + 26;
+      const logos = point.teams.map((team, i) => team.logo
+        ? `<image href="${esc(team.logo)}" x="${-span / 2 + i * (point.size + 4)}" y="${-point.size / 2}" width="${point.size}" height="${point.size}"></image>`
+        : `<text x="${-span / 2 + i * (point.size + 4) + point.size / 2}" y="6" text-anchor="middle" font-size="18" font-weight="700" fill="var(--text)">${esc(team.abbr)}</text>`).join('');
+      const lead = Math.hypot(point.cx - point.x, point.cy - point.y) < 14 ? '' : `<line x1="${point.x}" y1="${point.y}" x2="${point.cx}" y2="${point.cy}" stroke="var(--muted)" stroke-opacity="0.45" stroke-width="1.5"></line><circle cx="${point.x}" cy="${point.y}" r="4" fill="var(--muted)"></circle>`;
+      return `${lead}<g class="diamond-point" data-diamond-pick="${esc(point.key)}" role="button" tabindex="0" transform="translate(${point.cx} ${point.cy})" aria-label="${esc(point.label)}: ${esc(point.text)}; ${esc(bookCash(point.handle))} wagered">
+        <title>${esc(point.label)}: ${esc(point.text)} · ${esc(bookCash(point.handle))} bet</title>
+        ${logos}
+        <rect x="${-badge / 2}" y="${-point.size / 2 - 40}" width="${badge}" height="34" rx="8" fill="var(--card)" stroke="${heat.diamondPick === point.key ? 'var(--accent)' : tone}" stroke-width="${heat.diamondPick === point.key ? 4 : 2}"></rect>
+        <text y="${-point.size / 2 - 15}" text-anchor="middle" font-size="24" font-weight="700" fill="${tone}">${esc(point.text)}</text>
+      </g>`;
+    }).join('');
+    const detail = pick ? `<div class="diamond-detail">
+      <div><h4>${esc(pick.teams[0].name)} vs ${esc(pick.teams[1].name)}</h4><p>${esc(bookCash(pick.handle))} wagered · Final ${pick.score.away}–${pick.score.home}</p></div>
+      <button type="button" class="diamond-close" data-diamond-pick="">Close</button>
+      <div class="diamond-split">
+        <div><span>Moneyline</span><b class="${pick.moneylineResult < 0 ? 'down' : 'up'}">${pick.moneylineResult == null ? '—' : bookMoney(pick.moneylineResult)}</b></div>
+        <div><span>Spread</span><b class="${pick.spreadResult < 0 ? 'down' : 'up'}">${pick.spreadResult == null ? '—' : bookMoney(pick.spreadResult)}</b></div>
+        <div><span>Total</span><b class="${pick.totalResult < 0 ? 'down' : 'up'}">${pick.totalResult == null ? '—' : bookMoney(pick.totalResult)}</b></div>
+        <div><span>Book Results</span><b class="${pick.result < 0 ? 'down' : 'up'}">${bookMoney(pick.result)}</b></div>
+      </div>
+    </div>` : `<p class="diamond-hint">Tap a team's logo or game marker to see Moneyline, Spread, Total and combined Book Results.</p>`;
+    return `<section class="diamond-card">
+      <div class="diamond-head">
+        <h2>Book Results</h2>
+        <div class="diamond-sports">${chips}</div>
+      </div>
+      ${rows.length ? `<p class="diamond-total ${result < 0 ? 'down' : 'up'}">${bookMoney(result)}</p>
+      <p class="diamond-sub">on ${esc(bookCash(handle))} bet · ${rows.length} ${rows.length === 1 ? 'game' : 'games'} · ${hold.toFixed(1)}% hold</p>
+      <p class="diamond-note">${rows.length} finalized ${rows.length === 1 ? 'game' : 'games'} · final score settled on main Moneyline, Spread and Total</p>
+      <ul class="diamond-sports-pl">${bySport.map((row) => `<li>${esc(sportName(row.sport))} <span class="${row.result < 0 ? 'down' : 'up'}">${bookMoney(row.result)}</span></li>`).join('')}</ul>
+      <p class="diamond-copy">Book Results uses main Moneyline + main Spread + main Total P/L from the counted Kalshi and Polymarket trades, settled on the final score.</p>
+      <div class="diamond-toolbar">
+        <h3>Book result by game</h3>
+        <span class="diamond-mode">$ result</span>
+      </div>
+      <div class="diamond-tools">
+        <span>Updated ${heat.updatedAt ? new Date(heat.updatedAt).toLocaleTimeString() : 'just now'}</span>
+        <span class="diamond-zoom">
+          <button type="button" data-diamond-zoom="-1" ${heat.diamondZoom <= 0 ? 'disabled' : ''} aria-label="Make graph smaller">−</button>
+          <button type="button" data-diamond-zoom="1" ${heat.diamondZoom >= DIAMOND_ZOOM.length - 1 ? 'disabled' : ''} aria-label="Make graph bigger">+</button>
+        </span>
+      </div>
+      <div class="diamond-scroll" tabindex="0" role="region" aria-label="Book results by game. Drag to move around the graph.">
+        <svg viewBox="0 -50 1000 1100" style="width:max(100%, ${zoom || 0}px)" class="diamond-svg" role="group" aria-label="Finished games by money won or lost">
+          <path d="M500 60L720 280L500 500L280 280Z" fill="var(--diamond-win)" fill-opacity="0.16"></path>
+          <path d="M280 280L500 500L280 720L60 500Z" fill="var(--diamond-win)" fill-opacity="0.07"></path>
+          <path d="M720 280L940 500L720 720L500 500Z" fill="var(--diamond-loss)" fill-opacity="0.16"></path>
+          <path d="M500 500L720 720L500 940L280 720Z" fill="var(--diamond-loss)" fill-opacity="0.07"></path>
+          <path d="M500 60L940 500L500 940L60 500Z" fill="none" stroke="var(--muted)" stroke-width="2"></path>
+          <path d="M280 280L720 720M720 280L280 720" stroke="var(--line)" stroke-width="2" stroke-dasharray="8 8"></path>
+          <g font-size="26" font-weight="700">
+            <text x="500" y="-18" text-anchor="middle" fill="var(--diamond-win)">BIG WINS</text>
+            <text x="12" y="300" fill="var(--diamond-win)">SMALL WINS</text>
+            <text x="988" y="300" text-anchor="end" fill="var(--diamond-loss)">BIG LOSSES</text>
+            <text x="500" y="990" text-anchor="middle" fill="var(--diamond-loss)">SMALL LOSSES</text>
+          </g>
+          <g font-size="18" fill="var(--muted)">
+            <text x="500" y="6" text-anchor="middle">Book won · heavy money</text>
+            <text x="12" y="324">up to +${esc(bookCash(maxAbs))}</text>
+            <text x="988" y="324" text-anchor="end">up to ${esc(bookCash(maxBet))} bet</text>
+            <text x="500" y="1014" text-anchor="middle">Book lost · lighter money</text>
+          </g>
+          <g font-size="22" font-weight="700" fill="var(--muted)" text-anchor="middle">
+            <text transform="translate(236 790) rotate(45)">← Book won more</text>
+            <text transform="translate(764 790) rotate(-45)">More money bet →</text>
+          </g>
+          ${markers}
+        </svg>
+      </div>
+      ${detail}
+      <p class="diamond-hint">${rows.length} finished ${rows.length === 1 ? 'game' : 'games'} · Logos grow with the size of the win or loss · Drag to move around, or use the zoom buttons</p>` : `<p class="diamond-empty">No finished games have a final score yet.</p>`}
+    </section>`;
+  }
+
+  function renderDiamond() {
+    if (!diamond) return;
+    const prev = diamond.querySelector('.diamond-scroll');
+    const top = prev ? prev.scrollTop : null;
+    const left = prev ? prev.scrollLeft : null;
+    diamond.innerHTML = diamondHtml();
+    const next = diamond.querySelector('.diamond-scroll');
+    if (!next) return;
+    if (top != null) {
+      next.scrollTop = top;
+      next.scrollLeft = left;
+    } else {
+      next.scrollLeft = (next.scrollWidth - next.clientWidth) / 2;
+      next.scrollTop = (next.scrollHeight - next.clientHeight) / 2;
+    }
+  }
+
   function render() {
     if (!grid) return;
     if (note) note.textContent = heat.status;
+    renderDiamond();
     const games = visibleGames();
     if (!games.length) {
       grid.innerHTML = '<div class="empty">No heat maps for today’s slate yet.</div>';
@@ -1720,7 +2060,7 @@
       }
       heat.gameBooks.set(game.key, books);
       try {
-        const live = heat.scores.get(game.key) || ((heat.maps.get(game.key) || {}).live) || null;
+        const live = rememberLive(game, cacheLive(game));
         heat.maps.set(game.key, buildMap(game, books, live));
         heat.primed.add(game.key);
       } catch (err) {
@@ -1736,6 +2076,9 @@
       ? `Counting house books · ${snap.ready || 0}/${snap.total || 0} ready · stays open, no reload`
       : `Live house map · ${ready} games · Kalshi + Polymarket · updated ${new Date(heat.updatedAt).toLocaleTimeString()} · stays open, no reload`;
     render();
+    if (heat.games.some((game) => heat.gameBooks.get(game.key) && !heat.scores.has(game.key))) {
+      refreshScores().catch(() => {});
+    }
     return true;
   }
 
@@ -1786,14 +2129,21 @@
   }
 
   async function refreshScores() {
-    if (!heat.games.length) return;
+    if (!heat.games.length || heat.scoring) return;
+    heat.scoring = true;
+    try {
     for (const game of heat.games) {
       const books = heat.gameBooks.get(game.key);
       if (!books || !books.length) continue;
-      const live = await espnLive(game);
-      heat.maps.set(game.key, buildMap(game, books, live));
+      try {
+        const live = await espnLive(game);
+        heat.maps.set(game.key, buildMap(game, books, live || rememberLive(game, cacheLive(game))));
+      } catch { /* keep the last good map */ }
     }
     render();
+    } finally {
+      heat.scoring = false;
+    }
   }
 
   async function refreshDigestGames() {
@@ -1817,6 +2167,28 @@
       heat.status = `Could not load the heat map (${err.message})`;
       render();
     }
+  }
+
+  if (diamond) {
+    diamond.addEventListener('click', (event) => {
+      const sport = event.target.closest('[data-diamond-sport]');
+      if (sport) {
+        heat.diamondSport = sport.dataset.diamondSport;
+        heat.diamondPick = '';
+        renderDiamond();
+        return;
+      }
+      const zoom = event.target.closest('[data-diamond-zoom]');
+      if (zoom) {
+        heat.diamondZoom = Math.max(0, Math.min(DIAMOND_ZOOM.length - 1, heat.diamondZoom + Number(zoom.dataset.diamondZoom)));
+        renderDiamond();
+        return;
+      }
+      const pick = event.target.closest('[data-diamond-pick]');
+      if (!pick) return;
+      heat.diamondPick = pick.dataset.diamondPick === heat.diamondPick ? '' : pick.dataset.diamondPick;
+      renderDiamond();
+    });
   }
 
   if (sortBar) {

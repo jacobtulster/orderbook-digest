@@ -37,6 +37,17 @@ SOCCER = [
     "KXMLSGAME",
     "KXUCLGAME",
 ]
+BOARDS = {
+    "NFL": ("football/nfl", ""),
+    "NCAAF": ("football/college-football", "&groups=80&limit=400"),
+    "NBA": ("basketball/nba", ""),
+    "NCAAB": ("basketball/mens-college-basketball", "&groups=50&limit=400"),
+    "NHL": ("hockey/nhl", ""),
+    "MLB": ("baseball/mlb", ""),
+    "SOCCER": ("soccer/all", "&limit=400"),
+    "MLS": ("soccer/all", "&limit=400"),
+}
+STATE_RANK = {"pre": 0, "in": 1, "post": 2}
 
 _lock = threading.Lock()
 _state = {"updatedAt": None, "building": True, "primed": False, "ready": 0, "total": 0, "games": []}
@@ -95,6 +106,120 @@ def side_match(a, b):
         return 0.0
     hit = sum(1 for t in left if any(u == t or u.startswith(t) or t.startswith(u) for u in right))
     return hit / min(len(left), len(right))
+
+
+def et_dates():
+    now = datetime.now(timezone.utc) - timedelta(hours=5)
+    return [(now + timedelta(days=delta)).strftime("%Y%m%d") for delta in (-1, 0, 1)]
+
+
+def parse_espn_events(payload):
+    rows = []
+    for event in (payload or {}).get("events") or []:
+        comp = ((event.get("competitions") or [{}])[0]) or {}
+        sides = comp.get("competitors") or []
+        home = next((row for row in sides if row.get("homeAway") == "home"), sides[0] if sides else {})
+        away = next((row for row in sides if row.get("homeAway") == "away"), sides[1] if len(sides) > 1 else {})
+        status = ((comp.get("status") or {}).get("type") or (event.get("status") or {}).get("type") or {})
+        team = lambda row: (row or {}).get("team") or {}
+        score = lambda row: None if row is None or row.get("score") in (None, "") else int(float(row.get("score")))
+        rows.append({
+            "date": event.get("date") or comp.get("date"),
+            "state": status.get("state") or "pre",
+            "detail": status.get("detail") or status.get("shortDetail") or "",
+            "period": int(((comp.get("status") or {}).get("period") or (event.get("status") or {}).get("period") or 0) or 0),
+            "clock": ((comp.get("status") or {}).get("displayClock") or (event.get("status") or {}).get("displayClock") or ""),
+            "away": team(away).get("displayName") or "",
+            "home": team(home).get("displayName") or "",
+            "awayShort": team(away).get("shortDisplayName") or team(away).get("abbreviation") or "",
+            "homeShort": team(home).get("shortDisplayName") or team(home).get("abbreviation") or "",
+            "awayAbbr": team(away).get("abbreviation") or "",
+            "homeAbbr": team(home).get("abbreviation") or "",
+            "awayLogo": team(away).get("logo") or "",
+            "homeLogo": team(home).get("logo") or "",
+            "awayScore": score(away),
+            "homeScore": score(home),
+        })
+    return rows
+
+
+def load_scoreboards():
+    boards = {}
+    for sport, (route, extra) in BOARDS.items():
+        if sport in boards:
+            continue
+        events = []
+        for date in et_dates():
+            url = f"https://site.api.espn.com/apis/site/v2/sports/{route}/scoreboard?dates={date}{extra}"
+            try:
+                events.extend(parse_espn_events(get(url, tries=3)))
+            except Exception:
+                continue
+        boards[sport] = events
+        if sport == "SOCCER":
+            boards["MLS"] = events
+    return boards
+
+
+def match_live(game, boards):
+    names = halves(game.get("matchup"))
+    if not names:
+        return None
+    sport = "SOCCER" if game.get("sport") in ("SOCCER", "MLS") else game.get("sport")
+    best = None
+    for event in boards.get(sport) or []:
+        straight = min(side_match(names[0], event["away"]), side_match(names[1], event["home"]))
+        flipped_score = min(side_match(names[0], event["home"]), side_match(names[1], event["away"]))
+        flipped = flipped_score > straight
+        pair = flipped_score if flipped else straight
+        if pair < 0.66:
+            continue
+        start_ms = None
+        try:
+            start_ms = int(datetime.fromisoformat(str(event["date"]).replace("Z", "+00:00")).timestamp() * 1000)
+        except Exception:
+            start_ms = None
+        rank = pair
+        if best is None or rank > best[0]:
+            best = (rank, event, flipped, start_ms)
+    if not best:
+        return None
+    _rank, event, flipped, start_ms = best
+    live = {
+        "state": event["state"] or "pre",
+        "detail": event["detail"],
+        "period": event["period"],
+        "clock": event["clock"],
+        "away": event["homeScore"] if flipped else event["awayScore"],
+        "home": event["awayScore"] if flipped else event["homeScore"],
+        "half": bool(re.search(r"half|^ht\b", f"{event['detail']} {event['clock']}", re.I)),
+        "awayAbbr": event["homeAbbr"] if flipped else event["awayAbbr"],
+        "homeAbbr": event["awayAbbr"] if flipped else event["homeAbbr"],
+        "awayLogo": event["homeLogo"] if flipped else event["awayLogo"],
+        "homeLogo": event["awayLogo"] if flipped else event["homeLogo"],
+    }
+    if start_ms:
+        live["startMs"] = start_ms
+    return live
+
+
+def keep_live(previous, current):
+    prev_rank = STATE_RANK.get((previous or {}).get("state"), -1)
+    next_rank = STATE_RANK.get((current or {}).get("state"), -1)
+    if previous and prev_rank > next_rank:
+        return previous
+    return current or previous
+
+
+def apply_live(row, boards, previous=None):
+    live = keep_live((previous or {}).get("live") or row.get("live"), match_live(row, boards))
+    if live:
+        row["live"] = live
+        if live.get("startMs"):
+            row["startMs"] = live["startMs"]
+    elif previous and previous.get("startMs") and not row.get("startMs"):
+        row["startMs"] = previous.get("startMs")
+    return row
 
 
 def match_title(matchup, title):
@@ -502,11 +627,6 @@ def kalshi_books(game):
             else:
                 _books[key]["last"] = float(market.get("last_price_dollars") or _books[key].get("last") or 0)
             jobs.append(key)
-            if not game.get("startMs") and market.get("expected_expiration_time"):
-                try:
-                    game["startMs"] = int(datetime.fromisoformat(market["expected_expiration_time"].replace("Z", "+00:00")).timestamp() * 1000)
-                except Exception:
-                    pass
         def pull(key):
             try:
                 load_kalshi_trades(_books[key])
@@ -704,8 +824,19 @@ def publish(games, building):
         _state.update(payload)
 
 
+def publish_lives():
+    boards = load_scoreboards()
+    games = []
+    for row in list(_state.get("games") or []):
+        games.append(apply_live(dict(row), boards, row))
+    if games:
+        publish(games, bool(_state.get("building")))
+    return boards
+
+
 def cycle():
     global _ready_once
+    boards = publish_lives()
     found = discover()
     refreshing = _ready_once and bool(_state.get("games"))
     previous = {row["key"]: row for row in (_state.get("games") or [])}
@@ -744,6 +875,7 @@ def cycle():
             "startMs": game.get("startMs") or (previous.get(game["key"]) or {}).get("startMs"),
             "books": books,
         }
+        apply_live(row, boards, previous.get(game["key"]))
         done.append(row)
         if refreshing:
             merged = []
@@ -753,7 +885,7 @@ def cycle():
                 seen.add(item["key"])
             for key, item in previous.items():
                 if key not in seen:
-                    merged.append(item)
+                    merged.append(apply_live(dict(item), boards, item))
             publish(merged, False)
         else:
             publish(done, True)
@@ -807,5 +939,9 @@ def start_cache():
                 _ready_once = _ready_once or bool(_books)
         except Exception:
             pass
+    try:
+        publish_lives()
+    except Exception as err:
+        print(f"heat cache live error: {err}", flush=True)
     thread = threading.Thread(target=loop, name="heat-cache", daemon=True)
     thread.start()

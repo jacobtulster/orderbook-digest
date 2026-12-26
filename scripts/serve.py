@@ -49,7 +49,39 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path.startswith("/proxy/4casters/"):
             self.proxy_fourcasters()
             return
+        if self.path.startswith("/proxy/espn"):
+            self.proxy_espn()
+            return
         super().do_GET()
+
+    def proxy_espn(self):
+        from urllib.parse import parse_qs, urlparse
+        target = (parse_qs(urlparse(self.path).query).get("u") or [""])[0]
+        if not target.startswith("https://site.api.espn.com/"):
+            self.send_response(400)
+            self.send_header("Content-Type", "text/plain")
+            self.end_headers()
+            self.wfile.write(b"bad espn url")
+            return
+        req = Request(target, headers={"Accept": "application/json", "User-Agent": "orderbook-heat-map"})
+        try:
+            with urlopen(req, timeout=30) as res:
+                body = res.read()
+                self.send_response(res.status)
+                self.send_header("Content-Type", res.headers.get("Content-Type", "application/json"))
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(body)
+        except HTTPError as err:
+            self.send_response(err.code)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(err.read())
+        except URLError as err:
+            self.send_response(502)
+            self.send_header("Content-Type", "text/plain")
+            self.end_headers()
+            self.wfile.write(str(err.reason).encode("utf-8"))
 
     def proxy_kalshi(self):
         target = KALSHI + self.path[len("/proxy/kalshi") :]
