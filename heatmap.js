@@ -1941,6 +1941,16 @@
     return markets.used.reduce((n, b) => n + settle(b, score, game.sport), 0);
   }
 
+  function worstScenario(game, score, names, markets) {
+    const result = score.home === score.away
+      ? (tiesAllowed(game.sport) ? 'Draw' : 'Tie')
+      : `${pretty(score.home > score.away ? names.home : names.away)} win`;
+    const totalBook = markets.total[0];
+    if (!totalBook || !Number.isFinite(totalBook.strike)) return result;
+    const side = score.home + score.away > totalBook.strike ? 'over' : 'under';
+    return `${result} and ${side} ${totalBook.strike}`;
+  }
+
   function worstRemaining(game) {
     const live = heat.scores.get(game.key) || ((heat.maps.get(game.key) || {}).live) || null;
     if (live && live.state === 'post') return null;
@@ -1961,7 +1971,7 @@
       key: game.key,
       sport: sportKey(game.sport),
       label: `${(live && live.awayAbbr) || pretty(names.away)}–${(live && live.homeAbbr) || pretty(names.home)}`,
-      scenario: soccerSport(game.sport) ? scorePick(game, worst, names) : `${scorePick(game, worst, names)} · ${worst.away}–${worst.home}`,
+      scenario: worstScenario(game, worst, names, markets),
       pl: worst.pl,
     };
   }
@@ -2114,7 +2124,7 @@
           ${worst == null ? '' : `<div class="diamond-worst-wrap">
             <button type="button" class="diamond-worst ${worst < 0 ? 'down' : 'up'}" aria-describedby="diamond-worst-tip">Worst case ${bookMoney(worst)}</button>
             <div class="diamond-worst-tip" id="diamond-worst-tip" role="tooltip">
-              <p>Worst score for each unfinished game</p>
+              <p>Worst result for each unfinished game</p>
               <ul>${worstLeft.map((row) => `<li><span>${esc(row.label)}</span><b>${esc(row.scenario)}</b><strong class="${row.pl < 0 ? 'down' : 'up'}">${bookMoney(row.pl)}</strong></li>`).join('')}</ul>
             </div>
           </div>`}
