@@ -1037,6 +1037,7 @@
       colChance: overview.cols.map((col) => col.chance),
       peak,
       spreadText: fav.line ? `${pretty(fav.name)} −${fav.line}` : '',
+      marketText: fav.line ? `${pretty(fav.name)} −${fav.line}` : marketText(game, books, names),
       dollars: books.reduce((n, b) => n + b.dollars, 0),
       trades: books.reduce((n, b) => n + b.trades, 0),
       venues: [...new Set(books.map((b) => b.source))],
@@ -1148,6 +1149,7 @@
       dollars: books.reduce((n, b) => n + b.dollars, 0),
       trades: books.reduce((n, b) => n + b.trades, 0),
       venues: [...new Set(books.map((b) => b.source))],
+      marketText: marketText(game, books, names),
       live,
     };
   }
@@ -1174,6 +1176,29 @@
     if (away < 0) return `${pretty(names.away)} ${signedLine(away)}`;
     if (away > 0) return `${pretty(names.home)} ${signedLine(-away)}`;
     return 'Pick';
+  }
+
+  function moneylineSport(sport) {
+    return sport === 'NHL' || sport === 'MLB' || sport === 'SOCCER' || sport === 'MLS';
+  }
+
+  function spreadMarketText(game, books, names) {
+    const fav = spreadFavorite(game, names);
+    if (fav && fav.line) return `${pretty(fav.name)} −${fav.line}`;
+    const book = mainLine(books, 'spread');
+    if (!book || !Number.isFinite(book.strike) || !names) return '';
+    const name = book.side === 'home' ? names.home : names.away;
+    return `${pretty(name)} −${Math.abs(book.strike)}`;
+  }
+
+  function moneylineMarketText(books, names) {
+    if (!names) return '';
+    const fav = favoriteOf(books, names);
+    return fav && fav.name ? `${pretty(fav.name)} ML` : '';
+  }
+
+  function marketText(game, books, names) {
+    return moneylineSport(game.sport) ? moneylineMarketText(books, names) : spreadMarketText(game, books, names);
   }
 
   function peakSquare(map) {
@@ -1508,9 +1533,9 @@
     }).join('')}`).join('');
     const open = heat.expanded.has(game.key);
     const matrix = open ? `<div class="heat-full">${map.scores.filter((s) => s.open !== false).slice().sort((a, b) => b.pl - a.pl).slice(0, 80).map((s) => `<div style="background:${cellTone(s.pl, maxAbs)}"><b>${esc(scorePick(game, s, map.names))} · ${s.total}</b><span>${money(s.pl)} · ${pct(s.p)}</span></div>`).join('')}</div>` : '';
-    const spread = map.spreadText || spreadLabel(game);
+    const market = map.marketText || marketText(game, heat.gameBooks.get(game.key) || [], map.names);
     const line = [
-      spread,
+      market,
       Number.isFinite(map.line) ? `Total ${map.line}` : '',
     ].filter(Boolean).join(' · ');
     const bestText = map.best ? bucketLabel(map, map.best) : '—';
