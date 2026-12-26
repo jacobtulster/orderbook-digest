@@ -1179,7 +1179,48 @@
   }
 
   function moneylineSport(sport) {
-    return sport === 'NHL' || sport === 'MLB' || sport === 'SOCCER' || sport === 'MLS';
+    return sport === 'NHL' || sport === 'MLB';
+  }
+
+  function americanFromProb(price) {
+    const p = clamp(Number(price) || 0.5, 0.02, 0.98);
+    const odds = p >= 0.5 ? -Math.round((100 * p) / (1 - p)) : Math.round((100 * (1 - p)) / p);
+    return odds > 0 ? `+${odds}` : `${odds}`;
+  }
+
+  function formatAmerican(odds) {
+    const n = Math.round(Number(odds));
+    if (!Number.isFinite(n) || n === 0) return '';
+    return n > 0 ? `+${n}` : `${n}`;
+  }
+
+  function digestMoneyline(game, names) {
+    const rows = (game.alerts || []).filter((a) => a.kind === 'moneyline' && a.team && Number.isFinite(Number(a.thinOdds)) && Number.isFinite(Number(a.heavyOdds)));
+    if (!rows.length || !names) return '';
+    const ordered = rows.slice().sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
+    const pre = ordered.slice().reverse().find((a) => !/started|live now|^final$/i.test(a.timeText || '')) || ordered[ordered.length - 1];
+    const takeOdds = Number(pre.thinOdds);
+    const oppOdds = Number(pre.heavyOdds);
+    const takeFav = takeOdds <= oppOdds;
+    const favName = takeFav ? pre.team : (pre.opponent || '');
+    const favOdds = formatAmerican(takeFav ? takeOdds : oppOdds);
+    if (!favName || !favOdds) return '';
+    const homeHit = C.sideMatch(names.home, favName);
+    const awayHit = C.sideMatch(names.away, favName);
+    const name = Math.max(homeHit, awayHit) >= 0.5 ? (awayHit > homeHit ? names.away : names.home) : favName;
+    return `${pretty(name)} ${favOdds}`;
+  }
+
+  function bookMoneyline(books, names) {
+    if (!names) return '';
+    const fav = favoriteOf(books, names);
+    if (!fav || !fav.name) return '';
+    const rows = books.filter((b) => b.kind === 'ml' && b.side === fav.side);
+    const kalshi = rows.filter((b) => b.source === 'Kalshi');
+    const pool = kalshi.length ? kalshi : rows;
+    if (!pool.length) return `${pretty(fav.name)} ML`;
+    const price = pool.reduce((n, b) => n + impliedYes(b), 0) / pool.length;
+    return `${pretty(fav.name)} ${americanFromProb(price)}`;
   }
 
   function spreadMarketText(game, books, names) {
@@ -1191,14 +1232,12 @@
     return `${pretty(name)} −${Math.abs(book.strike)}`;
   }
 
-  function moneylineMarketText(books, names) {
-    if (!names) return '';
-    const fav = favoriteOf(books, names);
-    return fav && fav.name ? `${pretty(fav.name)} ML` : '';
+  function moneylineMarketText(game, books, names) {
+    return digestMoneyline(game, names) || bookMoneyline(books, names);
   }
 
   function marketText(game, books, names) {
-    return moneylineSport(game.sport) ? moneylineMarketText(books, names) : spreadMarketText(game, books, names);
+    return moneylineSport(game.sport) ? moneylineMarketText(game, books, names) : spreadMarketText(game, books, names);
   }
 
   function peakSquare(map) {
