@@ -46,6 +46,7 @@
     bookCache: null,
     liveCache: null,
     sort: 'close',
+    heatSport: 'all',
     diamondSport: 'all',
     diamondPick: '',
   };
@@ -1867,6 +1868,37 @@
     return games.sort((a, b) => finalsLast(a, b) || Math.abs(gameClock(a) - now) - Math.abs(gameClock(b) - now) || gameClock(a) - gameClock(b));
   }
 
+  function tileSports() {
+    const order = ['NFL', 'NCAAF', 'NBA', 'WNBA', 'NCAAB', 'NHL', 'MLB', 'SOCCER'];
+    const sports = [...new Set(visibleGames().map((game) => sportKey(game.sport)).filter(Boolean))];
+    return sports.sort((a, b) => {
+      const ai = order.indexOf(a);
+      const bi = order.indexOf(b);
+      return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi) || a.localeCompare(b);
+    });
+  }
+
+  function tileGames() {
+    const games = visibleGames();
+    if (heat.heatSport === 'all') return games;
+    return games.filter((game) => sportKey(game.sport) === heat.heatSport);
+  }
+
+  function renderHeatSports() {
+    if (!sortBar) return;
+    let bar = sortBar.querySelector('.heat-sports');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.className = 'heat-sports';
+      bar.setAttribute('role', 'group');
+      bar.setAttribute('aria-label', 'Heat map sports');
+      sortBar.appendChild(bar);
+    }
+    const sports = tileSports();
+    if (heat.heatSport !== 'all' && !sports.includes(heat.heatSport)) heat.heatSport = 'all';
+    bar.innerHTML = sports.map((sport) => `<button type="button" class="chip${heat.heatSport === sport ? ' on' : ''}" data-sport="${esc(sport)}" data-heat-sport="${esc(sport)}">${esc(sport)}</button>`).join('');
+  }
+
   function scoreboardFetchUrls(sport, date) {
     const url = C.scoreboardUrl(sport, date);
     if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
@@ -2176,9 +2208,10 @@
     if (!grid) return;
     if (note) note.textContent = heat.status;
     renderDiamond();
-    const games = visibleGames();
+    renderHeatSports();
+    const games = tileGames();
     if (!games.length) {
-      grid.innerHTML = '<div class="empty">No heat maps for today’s slate yet.</div>';
+      grid.innerHTML = `<div class="empty">${heat.heatSport === 'all' ? 'No heat maps for today’s slate yet.' : `No ${esc(heat.heatSport)} heat maps right now.`}</div>`;
       return;
     }
     grid.innerHTML = games.map(cardHtml).join('');
@@ -2375,6 +2408,13 @@
 
   if (sortBar) {
     sortBar.addEventListener('click', (event) => {
+      const sport = event.target.closest('[data-heat-sport]');
+      if (sport) {
+        const next = sport.dataset.heatSport;
+        heat.heatSport = heat.heatSport === next ? 'all' : next;
+        render();
+        return;
+      }
       const btn = event.target.closest('[data-sort]');
       if (!btn) return;
       heat.sort = btn.dataset.sort;

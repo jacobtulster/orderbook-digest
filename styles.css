@@ -1218,8 +1218,17 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
 .heat-sort {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   margin: 0 0 10px;
+}
+
+.heat-sports {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-left: auto;
 }
 
 .heat-grid {
@@ -1374,4 +1383,5 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
 @media (max-width: 800px) {
   .heat-grid { grid-template-columns: 1fr; }
   .heat-best { grid-template-columns: 1fr; }
+  .heat-sports { margin-left: 0; justify-content: flex-start; width: 100%; }
 }
