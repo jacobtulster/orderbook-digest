@@ -457,7 +457,7 @@
     let cursor = '';
     const incremental = book.primed;
     const minTs = incremental && book.lastTs ? Math.max(0, book.lastTs - 3) : 0;
-    for (let i = 0; i < (incremental ? 4 : 40); i += 1) {
+    for (let i = 0; i < 200; i += 1) {
       const q = new URLSearchParams({ ticker: book.ticker, limit: '1000' });
       if (cursor) q.set('cursor', cursor);
       if (minTs) q.set('min_ts', String(minTs));

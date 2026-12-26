@@ -360,7 +360,7 @@ def load_kalshi_trades(book):
     cursor = ""
     incremental = book["primed"]
     min_ts = max(0, int(book["lastTs"]) - 3) if incremental and book["lastTs"] else 0
-    for _ in range(4 if incremental else 40):
+    for _ in range(200):
         q = {"ticker": book["ticker"], "limit": 1000}
         if cursor:
             q["cursor"] = cursor
@@ -889,6 +889,33 @@ def cycle():
             _state["ready"] = 0
     done = []
     for game in found:
+        prev = previous.get(game["key"]) or {}
+        row = {
+            "key": game["key"],
+            "sport": game["sport"],
+            "matchup": game["matchup"],
+            "startMs": game.get("startMs") or prev.get("startMs"),
+            "books": [],
+        }
+        apply_live(row, boards, prev)
+        if (row.get("live") or {}).get("state") == "post" and prev.get("books"):
+            row["books"] = prev["books"]
+            done.append(row)
+            if refreshing:
+                merged = []
+                seen_keys = set()
+                for item in done:
+                    merged.append(item)
+                    seen_keys.add(item["key"])
+                for key, item in previous.items():
+                    if key not in seen_keys:
+                        merged.append(apply_live(dict(item), boards, item))
+                publish(merged, False)
+            else:
+                publish(done, True)
+            save_state()
+            print(f"heat cache keep {len(done)}/{len(found)} {game['matchup']} books {len(row['books'])}", flush=True)
+            continue
         books = []
         try:
             books.extend(kalshi_books(game))
@@ -898,14 +925,8 @@ def cycle():
             books.extend(poly_books(game))
         except Exception:
             pass
-        row = {
-            "key": game["key"],
-            "sport": game["sport"],
-            "matchup": game["matchup"],
-            "startMs": game.get("startMs") or (previous.get(game["key"]) or {}).get("startMs"),
-            "books": books,
-        }
-        apply_live(row, boards, previous.get(game["key"]))
+        row["books"] = books
+        apply_live(row, boards, prev)
         done.append(row)
         if refreshing:
             merged = []
