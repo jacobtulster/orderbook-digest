@@ -1920,16 +1920,9 @@
     return book && Number.isFinite(book.strike) ? Math.abs(book.strike) : null;
   }
 
-  function settledBooks(game) {
+  function bookMarkets(game) {
     const books = heat.gameBooks.get(game.key) || [];
-    const live = heat.scores.get(game.key) || ((heat.maps.get(game.key) || {}).live) || null;
-    if (!books.length || !live || live.state !== 'post' || live.away == null || live.home == null) return null;
-    const score = {
-      away: Number(live.away),
-      home: Number(live.home),
-      total: Number(live.away) + Number(live.home),
-      marginHome: Number(live.home) - Number(live.away),
-    };
+    if (!books.length) return null;
     const ml = books.filter((b) => b.kind === 'ml');
     const spreadAt = mainSpreadStrike(game, books);
     const spread = Number.isFinite(spreadAt)
@@ -1939,13 +1932,56 @@
     const total = totalBook
       ? books.filter((b) => b.kind === 'total' && Number.isFinite(b.strike) && Math.abs(b.strike - totalBook.strike) < 0.01)
       : [];
-    const sum = (rows) => rows.reduce((n, b) => n + settle(b, score, game.sport), 0);
-    const handle = (rows) => rows.reduce((n, b) => n + (Number(b.dollars) || 0), 0);
-    const moneylineResult = ml.length ? sum(ml) : null;
-    const spreadResult = spread.length ? sum(spread) : null;
-    const totalResult = total.length ? sum(total) : null;
     const used = [...ml, ...spread, ...total];
     if (!used.length) return null;
+    return { books, ml, spread, total, used };
+  }
+
+  function bookPl(game, score, markets) {
+    return markets.used.reduce((n, b) => n + settle(b, score, game.sport), 0);
+  }
+
+  function worstRemaining(game) {
+    const live = heat.scores.get(game.key) || ((heat.maps.get(game.key) || {}).live) || null;
+    if (live && live.state === 'post') return null;
+    const markets = bookMarkets(game);
+    if (!markets) return null;
+    const names = halves(game.matchup) || { away: game.matchup, home: '' };
+    const scores = chanceModel(game, markets.books, names, live);
+    if (!scores.length) return null;
+    let worst = null;
+    for (const score of scores) {
+      const pl = bookPl(game, score, markets);
+      if (!worst || pl < worst.pl - 0.5 || (Math.abs(pl - worst.pl) < 0.5 && score.p > worst.p)) {
+        worst = { ...score, pl };
+      }
+    }
+    if (!worst) return null;
+    return {
+      key: game.key,
+      sport: sportKey(game.sport),
+      label: `${(live && live.awayAbbr) || pretty(names.away)}–${(live && live.homeAbbr) || pretty(names.home)}`,
+      scenario: soccerSport(game.sport) ? scorePick(game, worst, names) : `${scorePick(game, worst, names)} · ${worst.away}–${worst.home}`,
+      pl: worst.pl,
+    };
+  }
+
+  function settledBooks(game) {
+    const live = heat.scores.get(game.key) || ((heat.maps.get(game.key) || {}).live) || null;
+    const markets = bookMarkets(game);
+    if (!markets || !live || live.state !== 'post' || live.away == null || live.home == null) return null;
+    const score = {
+      away: Number(live.away),
+      home: Number(live.home),
+      total: Number(live.away) + Number(live.home),
+      marginHome: Number(live.home) - Number(live.away),
+    };
+    const sum = (rows) => rows.reduce((n, b) => n + settle(b, score, game.sport), 0);
+    const handle = (rows) => rows.reduce((n, b) => n + (Number(b.dollars) || 0), 0);
+    const moneylineResult = markets.ml.length ? sum(markets.ml) : null;
+    const spreadResult = markets.spread.length ? sum(markets.spread) : null;
+    const totalResult = markets.total.length ? sum(markets.total) : null;
+    const used = markets.used;
     const names = halves(game.matchup) || { away: game.matchup, home: '' };
     return {
       key: game.key,
@@ -2030,6 +2066,12 @@
     const allRows = diamondRows();
     const rows = allRows.filter((row) => heat.diamondSport === 'all' || row.sport === heat.diamondSport);
     const result = rows.reduce((n, row) => n + row.result, 0);
+    const worstLeft = visibleGames()
+      .filter((game) => heat.diamondSport === 'all' || sportKey(game.sport) === heat.diamondSport)
+      .map(worstRemaining)
+      .filter(Boolean)
+      .sort((a, b) => a.pl - b.pl || a.label.localeCompare(b.label));
+    const worst = worstLeft.length ? worstLeft.reduce((n, row) => n + row.pl, 0) : null;
     const bySport = [...new Set(allRows.map((row) => row.sport))].map((sport) => ({
       sport,
       result: allRows.filter((row) => row.sport === sport).reduce((n, row) => n + row.result, 0),
@@ -2067,7 +2109,16 @@
     </div>` : '';
     return `<section class="diamond-card">
       ${rows.length ? `<div class="diamond-stage">
-        <button type="button" class="diamond-total ${result < 0 ? 'down' : 'up'}" data-diamond-sport="all" aria-label="Book results ${esc(bookMoney(result))}. Show all sports.">${bookMoney(result)}</button>
+        <div class="diamond-summary">
+          <button type="button" class="diamond-total ${result < 0 ? 'down' : 'up'}" data-diamond-sport="all" aria-label="Book results ${esc(bookMoney(result))}. Show all sports.">${bookMoney(result)}</button>
+          ${worst == null ? '' : `<div class="diamond-worst-wrap">
+            <button type="button" class="diamond-worst ${worst < 0 ? 'down' : 'up'}" aria-describedby="diamond-worst-tip">Worst case ${bookMoney(worst)}</button>
+            <div class="diamond-worst-tip" id="diamond-worst-tip" role="tooltip">
+              <p>Worst score for each unfinished game</p>
+              <ul>${worstLeft.map((row) => `<li><span>${esc(row.label)}</span><b>${esc(row.scenario)}</b><strong class="${row.pl < 0 ? 'down' : 'up'}">${bookMoney(row.pl)}</strong></li>`).join('')}</ul>
+            </div>
+          </div>`}
+        </div>
         <ul class="diamond-sports-pl">${bySport.map((row) => `<li><button type="button" class="diamond-sport${heat.diamondSport === row.sport ? ' on' : ''}" data-diamond-sport="${esc(row.sport)}">${esc(sportName(row.sport))} <span class="${row.result < 0 ? 'down' : 'up'}">${bookMoney(row.result)}</span></button></li>`).join('')}</ul>
         <svg viewBox="0 -50 1000 1100" class="diamond-svg" role="group" aria-label="Finished games by money won or lost">
           <path d="M500 60L720 280L500 500L280 280Z" fill="var(--diamond-win)" fill-opacity="0.16"></path>
@@ -2101,7 +2152,12 @@
 
   function renderDiamond() {
     if (!diamond) return;
+    const keepTip = !!(diamond.querySelector('.diamond-worst-wrap:focus-within'));
     diamond.innerHTML = diamondHtml();
+    if (keepTip) {
+      const btn = diamond.querySelector('.diamond-worst');
+      if (btn) btn.focus({ preventScroll: true });
+    }
   }
 
   function render() {
