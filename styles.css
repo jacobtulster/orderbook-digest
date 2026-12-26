@@ -1067,7 +1067,7 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
   top: calc(100% + 6px);
   left: 0;
   z-index: 6;
-  width: min(420px, 86vw);
+  width: min(520px, 92vw);
   max-height: min(380px, 58vh);
   overflow: auto;
   padding: 8px;

@@ -1941,35 +1941,16 @@
     return markets.used.reduce((n, b) => n + settle(b, score, game.sport), 0);
   }
 
-  function spreadFavoriteSide(game, names, markets) {
-    const fav = spreadFavorite(game, names);
-    if (fav) return fav.side;
-    const home = markets.ml.filter((book) => book.side === 'home').map(impliedYes);
-    const away = markets.ml.filter((book) => book.side === 'away').map(impliedYes);
-    const pHome = home.length ? home.reduce((n, p) => n + p, 0) / home.length : 0.5;
-    const pAway = away.length ? away.reduce((n, p) => n + p, 0) / away.length : 1 - pHome;
-    return pHome >= pAway ? 'home' : 'away';
-  }
-
-  function spreadResultText(game, score, names, markets) {
-    const strike = mainSpreadStrike(game, markets.books);
-    if (!Number.isFinite(strike)) {
-      if (score.home === score.away) return tiesAllowed(game.sport) ? 'Draw' : 'Tie';
-      return `${pretty(score.home > score.away ? names.home : names.away)} win`;
-    }
-    const favSide = spreadFavoriteSide(game, names, markets);
-    const favName = favSide === 'home' ? names.home : names.away;
-    const dogName = favSide === 'home' ? names.away : names.home;
-    const margin = favSide === 'home' ? score.home - score.away : score.away - score.home;
-    return margin > strike ? `${pretty(favName)} −${strike}` : `${pretty(dogName)} +${strike}`;
-  }
-
   function worstScenario(game, score, names, markets) {
-    const result = spreadResultText(game, score, names, markets);
-    const totalBook = markets.total[0];
-    if (!totalBook || !Number.isFinite(totalBook.strike)) return result;
-    const side = score.home + score.away > totalBook.strike ? 'over' : 'under';
-    return `${result} and ${side} ${totalBook.strike}`;
+    const map = heat.maps.get(game.key);
+    const result = (map && map.marketText) || marketText(game, markets.books, names);
+    const strike = map && Number.isFinite(map.line)
+      ? map.line
+      : (markets.total[0] && markets.total[0].strike);
+    if (!result) return Number.isFinite(strike) ? `${score.home + score.away > strike ? 'over' : 'under'} ${strike}` : '';
+    if (!Number.isFinite(strike)) return result;
+    const side = score.home + score.away > strike ? 'over' : 'under';
+    return `${result} and ${side} ${strike}`;
   }
 
   function worstRemaining(game) {
