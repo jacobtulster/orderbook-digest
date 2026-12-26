@@ -173,13 +173,21 @@
   }
 
   async function loadLiveCache() {
-    try {
-      const snap = await getJson(`heat/live.json?t=${Date.now()}`, 1);
-      if (snap && snap.games) {
-        heat.liveCache = snap;
-        return snap;
-      }
-    } catch { /* live scores are optional until the publisher writes them */ }
+    const urls = [`heat/live.json?t=${Date.now()}`];
+    if (!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
+      urls.push(`https://raw.githubusercontent.com/jacobtulster/orderbook-digest/main/heat/live.json?t=${Date.now()}`);
+    }
+    let best = heat.liveCache || null;
+    for (const url of urls) {
+      try {
+        const snap = await getJson(url, 1);
+        if (!snap || !snap.games) continue;
+        const nextAt = Date.parse(snap.updatedAt || '') || 0;
+        const bestAt = Date.parse((best && best.updatedAt) || '') || 0;
+        if (!best || nextAt >= bestAt) best = snap;
+      } catch { /* live scores are optional until the publisher writes them */ }
+    }
+    if (best) heat.liveCache = best;
     return heat.liveCache || null;
   }
 
@@ -1230,9 +1238,17 @@
   async function loadScoreboard(sport, date) {
     const key = `${sport}|${date}`;
     if (scoreboards.has(key)) return scoreboards.get(key);
-    const url = scoreboardFetchUrl(sport, date);
-    const join = url.includes('?') ? '&' : '?';
-    const pending = getJson(`${url}${join}_=${Date.now()}`, 2).then((data) => C.parseEvents(data)).catch(() => []);
+    const pending = (async () => {
+      for (const url of scoreboardFetchUrls(sport, date)) {
+        const join = url.includes('?') ? '&' : '?';
+        try {
+          const data = await getJson(`${url}${join}_=${Date.now()}`, 2);
+          const events = C.parseEvents(data);
+          if (events.length) return events;
+        } catch { /* try the next ESPN host */ }
+      }
+      return [];
+    })();
     scoreboards.set(key, pending);
     return pending;
   }
@@ -1788,12 +1804,14 @@
     return games.sort((a, b) => finalsLast(a, b) || Math.abs(gameClock(a) - now) - Math.abs(gameClock(b) - now) || gameClock(a) - gameClock(b));
   }
 
-  function scoreboardFetchUrl(sport, date) {
+  function scoreboardFetchUrls(sport, date) {
     const url = C.scoreboardUrl(sport, date);
     if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
-      return `${location.origin}/proxy/espn?u=${encodeURIComponent(url)}`;
+      return [`${location.origin}/proxy/espn?u=${encodeURIComponent(url)}`];
     }
-    return url;
+    // GitHub Pages can read site.web.api.espn.com; site.api.espn.com often fails to fetch.
+    const web = url.replace('https://site.api.espn.com/', 'https://site.web.api.espn.com/');
+    return web === url ? [url] : [web, url];
   }
 
   const DIAMOND_ZOOM = [0, 420, 620, 860];
