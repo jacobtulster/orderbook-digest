@@ -765,13 +765,12 @@
     };
   }
 
-  function rangeLabel(scores, pick) {
-    if (!scores.length) return '—';
-    const totals = scores.map((s) => s.total);
-    const lo = Math.min(...totals);
-    const hi = Math.max(...totals);
-    const totalText = lo === hi ? `${lo}` : `${lo}–${hi}`;
-    return `${pick}, ${totalText}`;
+  function bucketLabel(map, score) {
+    if (!map || !score) return '—';
+    const row = (map.rows || []).find((item) => item.test ? item.test(score) : item.band && bandHas(item.band, score.marginHome));
+    const col = (map.cols || []).find((item) => item.test ? item.test(score) : item.band && bandHas(item.band, score.total));
+    if (!row || !col) return '—';
+    return `${row.label}, ${col.label}`;
   }
 
   function axisScore(marginHome, total) {
@@ -1454,8 +1453,8 @@
       spread,
       Number.isFinite(map.line) ? `Total ${map.line}` : '',
     ].filter(Boolean).join(' · ');
-    const bestText = map.best ? rangeLabel(map.bestBand, scorePick(game, map.best, map.names)) : '—';
-    const worstText = map.worst ? rangeLabel(map.worstBand, scorePick(game, map.worst, map.names)) : '—';
+    const bestText = map.best ? bucketLabel(map, map.best) : '—';
+    const worstText = map.worst ? bucketLabel(map, map.worst) : '—';
     return `<article class="heat-card${map.live && map.live.half ? ' half' : ''}${map.live && map.live.state === 'in' ? ' live' : ''}" data-key="${esc(game.key)}" data-sport="${esc(sport)}">
       <div class="heat-top">
         <div>
