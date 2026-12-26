@@ -1008,7 +1008,7 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 18px;
-  padding: 16px 16px 14px;
+  padding: 12px 14px 10px;
 }
 .diamond-head {
   display: flex;
@@ -1024,7 +1024,7 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
   text-transform: uppercase;
 }
 .diamond-sports { display: flex; flex-wrap: wrap; gap: 6px; }
-.diamond-total { margin: 12px 0 0; font-size: 32px; font-weight: 800; letter-spacing: -0.04em; }
+.diamond-total { margin: 6px 0 0; font-size: 26px; font-weight: 800; letter-spacing: -0.04em; }
 .diamond-sub, .diamond-note, .diamond-copy, .diamond-hint, .diamond-empty {
   margin: 4px 0 0;
   color: var(--muted);
@@ -1045,13 +1045,13 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
   font-size: 12px;
   font-weight: 700;
 }
-.diamond-copy { border-bottom: 1px solid var(--line); padding-bottom: 12px; margin-top: 12px; }
+.diamond-copy { border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-top: 8px; }
 .diamond-toolbar, .diamond-tools {
   display: flex;
   justify-content: space-between;
   gap: 8px;
   align-items: center;
-  margin-top: 12px;
+  margin-top: 8px;
 }
 .diamond-toolbar h3 { margin: 0; font-size: 14px; }
 .diamond-mode {
@@ -1075,9 +1075,9 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
   font-weight: 800;
 }
 .diamond-scroll {
-  margin: 12px auto 0;
-  max-width: 820px;
-  max-height: min(80vh, 900px);
+  margin: 8px auto 0;
+  max-width: 340px;
+  max-height: 380px;
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: 8px;

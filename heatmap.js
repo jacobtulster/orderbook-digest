@@ -47,7 +47,7 @@
     sort: 'close',
     diamondSport: 'all',
     diamondPick: '',
-    diamondZoom: 1,
+    diamondZoom: 0,
   };
 
   const US_LEAGUES = [
@@ -1752,7 +1752,7 @@
     return url;
   }
 
-  const DIAMOND_ZOOM = [0, 720, 940, 1200];
+  const DIAMOND_ZOOM = [0, 420, 620, 860];
   const DIAMOND = { mid: 500, step: 220 };
 
   function bookMoney(n) {
