@@ -1191,11 +1191,12 @@
   function fresherLive(prev, next) {
     if (!next) return prev || null;
     if (!prev) return next;
-    if (liveRank(next) !== liveRank(prev)) return liveRank(next) > liveRank(prev) ? next : prev;
+    if (liveRank(next) < liveRank(prev)) return prev;
+    if (liveRank(next) > liveRank(prev)) return next;
     const prevAt = Date.parse(prev.updatedAt || '') || 0;
     const nextAt = Date.parse(next.updatedAt || '') || 0;
-    if (prevAt && nextAt && prevAt !== nextAt) return nextAt > prevAt ? next : prev;
-    if (livePoints(next) !== livePoints(prev)) return livePoints(next) > livePoints(prev) ? next : prev;
+    if (prevAt && nextAt) return nextAt >= prevAt ? next : prev;
+    if (prevAt && !nextAt) return prev;
     return next;
   }
 
@@ -1224,6 +1225,18 @@
     return fresherLive(bookLive, published);
   }
 
+  const scoreboards = new Map();
+
+  async function loadScoreboard(sport, date) {
+    const key = `${sport}|${date}`;
+    if (scoreboards.has(key)) return scoreboards.get(key);
+    const url = scoreboardFetchUrl(sport, date);
+    const join = url.includes('?') ? '&' : '?';
+    const pending = getJson(`${url}${join}_=${Date.now()}`, 2).then((data) => C.parseEvents(data)).catch(() => []);
+    scoreboards.set(key, pending);
+    return pending;
+  }
+
   async function espnLive(game) {
     const cached = rememberLive(game, cacheLive(game));
     if (!C.BOARDS[game.sport]) return cached;
@@ -1232,9 +1245,7 @@
     const dates = new Set(C.datesFor(Number.isFinite(game.startMs) ? game.startMs : Date.now()));
     dates.add(C.etDate(Date.now()));
     const events = [];
-    for (const date of dates) {
-      try { events.push(...C.parseEvents(await getJson(scoreboardFetchUrl(game.sport, date)))); } catch { /* keep going */ }
-    }
+    for (const date of dates) events.push(...await loadScoreboard(game.sport, date));
     const start = Number.isFinite(game.startMs) ? game.startMs : Date.now();
     let hit = C.matchEvent({ ...names, start }, events);
     if (!hit) {
@@ -1254,13 +1265,17 @@
       homeAbbr: hit.flipped ? g.awayAbbr : g.homeAbbr,
       awayLogo: hit.flipped ? g.homeLogo : g.awayLogo,
       homeLogo: hit.flipped ? g.awayLogo : g.homeLogo,
+      updatedAt: new Date().toISOString(),
+      source: 'espn',
     };
     const startMs = Date.parse(g.date);
     if (Number.isFinite(startMs)) {
       live.startMs = startMs;
       game.startMs = startMs;
     }
-    return rememberLive(game, live);
+    heat.scores.set(game.key, live);
+    if (Number.isFinite(live.startMs)) game.startMs = live.startMs;
+    return live;
   }
 
   function polyQuery(names) {
@@ -2118,9 +2133,7 @@
       ? `Counting house books · ${snap.ready || 0}/${snap.total || 0} ready · stays open, no reload`
       : `Live house map · ${ready} games · Kalshi + Polymarket · updated ${new Date(heat.updatedAt).toLocaleTimeString()} · stays open, no reload`;
     render();
-    if (heat.games.some((game) => heat.gameBooks.get(game.key) && !heat.scores.has(game.key))) {
-      refreshScores().catch(() => {});
-    }
+    refreshScores().catch(() => {});
     return true;
   }
 
@@ -2175,12 +2188,29 @@
     heat.scoring = true;
     try {
     await loadLiveCache();
+    scoreboards.clear();
+    const jobs = [];
     for (const game of heat.games) {
+      if (!C.BOARDS[game.sport]) continue;
+      const dates = new Set(C.datesFor(Number.isFinite(game.startMs) ? game.startMs : Date.now()));
+      dates.add(C.etDate(Date.now()));
+      for (const date of dates) jobs.push(loadScoreboard(game.sport, date));
+    }
+    await Promise.all(jobs);
+    const order = heat.games.slice().sort((a, b) => {
+      const rank = (game) => {
+        const live = heat.scores.get(game.key);
+        return live && live.state === 'in' ? 0 : 1;
+      };
+      return rank(a) - rank(b);
+    });
+    for (const game of order) {
       const books = heat.gameBooks.get(game.key);
       if (!books || !books.length) continue;
       try {
         const live = await espnLive(game);
         heat.maps.set(game.key, buildMap(game, books, live || rememberLive(game, cacheLive(game))));
+        if (live && live.state === 'in') render();
       } catch { /* keep the last good map */ }
     }
     render();
