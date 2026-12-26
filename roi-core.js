@@ -132,6 +132,30 @@
     };
   }
 
+  function parseBroadcasts(comp) {
+    const out = [];
+    const seen = new Set();
+    const add = (market, name, kind) => {
+      const label = String(name || '').trim();
+      if (!label) return;
+      const key = `${String(market || '').toLowerCase()}|${label.toLowerCase()}|${String(kind || '').toLowerCase()}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({
+        market: String(market || '').toLowerCase(),
+        name: label,
+        kind: String(kind || '').toLowerCase(),
+      });
+    };
+    for (const row of (comp && comp.geoBroadcasts) || []) {
+      add(row.market && row.market.type, row.media && row.media.shortName, row.type && row.type.shortName);
+    }
+    for (const row of (comp && comp.broadcasts) || []) {
+      for (const name of row.names || []) add(row.market, name, '');
+    }
+    return out;
+  }
+
   function parseEvents(json) {
     return ((json && json.events) || []).map((ev) => {
       const comp = (ev.competitions || [])[0] || {};
@@ -154,6 +178,10 @@
         homeShort: team(home).shortDisplayName || team(home).abbreviation || '',
         awayScore: num(away),
         homeScore: num(home),
+        broadcasts: parseBroadcasts(comp),
+        detail: status.detail || status.shortDetail || '',
+        period: Number((comp.status && comp.status.period) || (ev.status && ev.status.period) || 0),
+        clock: (comp.status && comp.status.displayClock) || (ev.status && ev.status.displayClock) || '',
       };
     });
   }
@@ -205,6 +233,6 @@
 
   return {
     BOARDS, norm, tokens, overlap, sideMatch, codeMatch, etDate, scoreboardUrl, summaryUrl,
-    parseEvents, parseOdds, datesFor, matchEvent, resultFrom,
+    parseEvents, parseOdds, parseBroadcasts, datesFor, matchEvent, resultFrom,
   };
 }));

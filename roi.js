@@ -545,10 +545,13 @@
   }, 60000);
 
   function route() {
-    const tab = location.hash === '#roi' ? 'roi' : 'board';
+    const tab = location.hash === '#roi' ? 'roi' : location.hash === '#heat' ? 'heat' : 'board';
     $('boardView').hidden = tab !== 'board';
     els.view.hidden = tab !== 'roi';
+    const heatView = $('heatView');
+    if (heatView) heatView.hidden = tab !== 'heat';
     document.body.classList.toggle('roi-mode', tab === 'roi');
+    document.body.classList.toggle('heat-mode', tab === 'heat');
     for (const link of document.querySelectorAll('.tab')) {
       const on = link.dataset.tab === tab;
       link.classList.toggle('on', on);
@@ -556,6 +559,7 @@
       else link.removeAttribute('aria-current');
     }
     if (tab === 'roi') window.roiTab.show();
+    if (tab === 'heat' && window.heatTab) window.heatTab.show();
   }
   window.addEventListener('hashchange', route);
   route();

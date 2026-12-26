@@ -1,4 +1,8 @@
 node_modules/
+.4casters-token
 data/
 .DS_Store
 scripts/preview-board.js
+scripts/__pycache__/
+heat/path-debug.txt
+heat/state.json

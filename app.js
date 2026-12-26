@@ -211,7 +211,8 @@ function visibleGames() {
   return boardGames().filter((game) => {
     if (state.sport !== 'all' && game.sport !== state.sport) return false;
     if (!q) return true;
-    const hay = [game.matchup, game.sport, ...game.sides.map((s) => s.name), ...game.alerts.map((a) => a.take)]
+    const tv = window.TvTags && window.TvTags.has(game) ? 'primetime national tv' : '';
+    const hay = [game.matchup, game.sport, tv, ...game.sides.map((s) => s.name), ...game.alerts.map((a) => a.take)]
       .join(' ')
       .toLowerCase();
     return hay.includes(q);
@@ -432,10 +433,11 @@ function cardHtml(game) {
     return `<div class="alert-row"><div><span><b>Take ${escapeHtml(a.take)}</b> · ${escapeHtml(a.market || a.kind)}</span><span>${ago(a.ts)}</span></div>${sizes}</div>`;
   }).join('');
   const sport = String(game.sport || 'SPORT').replace(/[^A-Z0-9]/gi, '');
-  return `<article class="card${game.phase === 'finished' ? ' finished' : ''}" data-key="${escapeHtml(game.key)}" data-sport="${escapeHtml(sport)}">
+  const primetime = window.TvTags && window.TvTags.has(game);
+  return `<article class="card${game.phase === 'finished' ? ' finished' : ''}${primetime ? ' primetime' : ''}" data-key="${escapeHtml(game.key)}" data-sport="${escapeHtml(sport)}">
     <div class="card-top">
       <div>
-        <span class="sport">${escapeHtml(game.sport)}</span>${statusPill(game)}
+        <span class="sport">${escapeHtml(game.sport)}</span>${statusPill(game)}${window.TvTags ? window.TvTags.html(game) : ''}
         <h2 class="matchup">${matchupHtml(game)}</h2>
       </div>
       <div class="when">${escapeHtml(whenLabel(game))}${leanHtml(game)}${edgeHtml(game)}</div>
@@ -476,6 +478,7 @@ function render() {
   const finished = sortGames(games.filter((game) => game.phase === 'finished'));
   const ordered = incoming.concat(live, finished);
   if (window.LineMoves) window.LineMoves.refresh(ordered);
+  if (window.TvTags) window.TvTags.refresh(ordered);
   const leans = ordered.filter((g) => g.phase !== 'finished' && g.total >= 3 && g.share >= 0.65).length;
   els.statGames.textContent = String(ordered.length);
   els.statAlerts.textContent = String(ordered.reduce((n, g) => n + g.total, 0));
@@ -511,6 +514,7 @@ function applyDigest(data) {
   state.alerts = Array.isArray(data.alerts) ? data.alerts : [];
   state.backfill = data.backfill || null;
   state.updatedAt = data.updatedAt;
+  lastDigestOk = Date.now();
   els.updatedAt.textContent = state.updatedAt ? `Updated ${ago(state.updatedAt)}` : 'Updated';
   if (state.backfill && state.backfill.state === 'running') setLive('loading', 'Loading history');
   else setLive('live', 'Live');
@@ -551,9 +555,9 @@ async function loadDigest() {
   }
   digestLoad = (async () => {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
+    const timer = setTimeout(() => controller.abort(), 45000);
     try {
-      const res = await fetch(`${FEED}/digest`, { cache: 'no-store', signal: controller.signal });
+      const res = await fetch(`${FEED}/digest?t=${Date.now()}`, { cache: 'no-store', signal: controller.signal });
       if (!res.ok) throw new Error(`Feed ${res.status}`);
       const data = await res.json();
       applyDigest(data);
@@ -571,23 +575,49 @@ async function loadDigest() {
   return digestLoad;
 }
 
+let liveSource = null;
+let liveRetry = 0;
+let liveRefreshTimer = 0;
+let lastDigestOk = 0;
+
 function connectLive() {
   try {
+    if (liveSource) liveSource.close();
     const es = new EventSource(`${FEED}/events`);
-    let refreshTimer = 0;
+    liveSource = es;
     const refresh = () => {
-      clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(() => loadDigest().catch(() => {}), 400);
+      clearTimeout(liveRefreshTimer);
+      liveRefreshTimer = setTimeout(() => loadDigest().catch(() => {}), 400);
     };
     es.addEventListener('alert', refresh);
     es.addEventListener('backfill', refresh);
-    es.addEventListener('ready', refresh);
+    es.addEventListener('ready', () => {
+      liveRetry = 0;
+      refresh();
+    });
     es.onerror = () => {
       if (!state.alerts.length) setLive('loading', 'Reconnecting');
+      if (es.readyState === EventSource.CLOSED) {
+        const wait = Math.min(30000, 1000 * (2 ** liveRetry));
+        liveRetry += 1;
+        setTimeout(() => {
+          if (liveSource === es) connectLive();
+        }, wait);
+      }
     };
   } catch {
     /* polling still runs */
   }
+}
+
+function wakeLive() {
+  if (document.hidden) return;
+  if (state.updatedAt) els.updatedAt.textContent = `Updated ${ago(state.updatedAt)}`;
+  loadDigest().catch(() => {
+    if (state.alerts.length) setLive('loading', 'Retrying');
+  });
+  if (!liveSource || liveSource.readyState !== EventSource.OPEN) connectLive();
+  if (window.heatTab && window.heatTab.wake) window.heatTab.wake();
 }
 
 els.search.addEventListener('input', () => {
@@ -643,9 +673,26 @@ window.addEventListener('roi:ready', () => {
 window.addEventListener('lines:ready', () => {
   if (state.alerts.length) render();
 });
+window.addEventListener('tv:ready', () => {
+  if (state.alerts.length) render();
+});
+setInterval(() => {
+  if (state.updatedAt) els.updatedAt.textContent = `Updated ${ago(state.updatedAt)}`;
+  if (document.hidden) return;
+  if (Date.now() - lastDigestOk > 20000) {
+    loadDigest().catch(() => {
+      if (state.alerts.length) setLive('loading', 'Retrying');
+    });
+  }
+  if (!liveSource || liveSource.readyState === EventSource.CLOSED) connectLive();
+}, 10000);
 setInterval(() => {
   if (document.hidden) return;
   loadDigest().catch(() => {
     if (state.alerts.length) setLive('loading', 'Retrying');
   });
 }, 15000);
+document.addEventListener('visibilitychange', wakeLive);
+window.addEventListener('pageshow', wakeLive);
+window.addEventListener('online', wakeLive);
+window.addEventListener('focus', wakeLive);

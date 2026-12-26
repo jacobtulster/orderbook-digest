@@ -1,0 +1,811 @@
+"""Count Kalshi and Polymarket house books once, then serve a compact cache."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+OUT = os.path.join(ROOT, "heat", "books.json")
+STATE = os.path.join(ROOT, "heat", "state.json")
+KALSHI = "https://api.elections.kalshi.com/trade-api/v2"
+GAMMA = "https://gamma-api.polymarket.com"
+POLY = "https://data-api.polymarket.com/v2"
+
+US = [
+    ("NFL", "KXNFLGAME", "KXNFLSPREAD", "KXNFLTOTAL"),
+    ("NCAAF", "KXNCAAFGAME", "KXNCAAFSPREAD", "KXNCAAFTOTAL"),
+    ("NBA", "KXNBAGAME", "KXNBASPREAD", "KXNBATOTAL"),
+    ("NCAAB", "KXNCAAMBGAME", "KXNCAAMBSPREAD", "KXNCAAMBTOTAL"),
+    ("NHL", "KXNHLGAME", "KXNHLSPREAD", "KXNHLTOTAL"),
+    ("MLB", "KXMLBGAME", "KXMLBSPREAD", "KXMLBTOTAL"),
+]
+SOCCER = [
+    "KXEPLGAME",
+    "KXEFLCHAMPIONSHIPGAME",
+    "KXLALIGAGAME",
+    "KXSERIEAGAME",
+    "KXBUNDESLIGAGAME",
+    "KXLIGUE1GAME",
+    "KXMLSGAME",
+    "KXUCLGAME",
+]
+
+_lock = threading.Lock()
+_state = {"updatedAt": None, "building": True, "primed": False, "ready": 0, "total": 0, "games": []}
+_books = {}
+_game_books = {}
+_poly_events = {}
+_started = False
+_ready_once = False
+
+
+def snapshot():
+    with _lock:
+        return json.loads(json.dumps(_state))
+
+
+def snapshot_bytes():
+    return json.dumps(snapshot()).encode("utf-8")
+
+
+def get(url, tries=6):
+    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "orderbook-heat-cache"})
+    last = None
+    for attempt in range(tries):
+        try:
+            with urllib.request.urlopen(req, timeout=40) as res:
+                return json.loads(res.read().decode())
+        except Exception as err:
+            last = err
+            wait = 1.4 * (attempt + 1)
+            if isinstance(err, urllib.error.HTTPError) and err.code == 429:
+                wait = 2.5 * (attempt + 1)
+            time.sleep(wait)
+    raise last
+
+
+def stamp():
+    # December is Eastern Standard Time.
+    return (datetime.now(timezone.utc) - timedelta(hours=5)).strftime("%y%b%d").upper()
+
+
+def halves(matchup):
+    parts = re.split(r"\s+vs\.?\s+", str(matchup or ""), flags=re.I)
+    return (parts[0].strip(), parts[1].strip()) if len(parts) == 2 else None
+
+
+def tokens(name):
+    stop = {"fc", "afc", "cf", "the", "united", "city", "town"}
+    words = [w for w in re.sub(r"[^a-z0-9]+", " ", str(name or "").lower()).split() if len(w) > 1]
+    kept = [w for w in words if w not in stop]
+    return kept or words
+
+
+def side_match(a, b):
+    left, right = tokens(a), tokens(b)
+    if not left or not right:
+        return 0.0
+    hit = sum(1 for t in left if any(u == t or u.startswith(t) or t.startswith(u) for u in right))
+    return hit / min(len(left), len(right))
+
+
+def match_title(matchup, title):
+    names = halves(matchup)
+    parts = re.split(r"\s+vs\.?\s+", str(title or "").split(":")[0], flags=re.I)
+    if not names or len(parts) != 2:
+        return 0.0
+    straight = min(side_match(names[0], parts[0]), side_match(names[1], parts[1]))
+    flipped = min(side_match(names[0], parts[1]), side_match(names[1], parts[0]))
+    return max(straight, flipped)
+
+
+def skip_market(text):
+    if re.search(r"\b(champion|relegat(?:e|ed|ion)|outright|golden boot|top[\s-]?4|to qualify|make the playoffs|league winner|season winner)\b", text, re.I):
+        return True
+    if re.search(r"\bchampionship\b", text, re.I) and re.search(r"\b(win|winner|champion)\b", text, re.I):
+        return True
+    if re.search(r"\bwin the\b.+\b(league|cup|title|championship|premier|series|division|conference)\b", text, re.I):
+        return True
+    if re.search(r"\b(1h|2h|1q|2q|3q|4q|1p|2p|3p|first half|1st half|second half|2nd half|team total|both teams|touchdown|player|anytime|exact margin)\b", text, re.I):
+        return True
+    if re.search(r":\s*o/u\b", text, re.I):
+        return False
+    return bool(re.search(r"\bo/u\b", text, re.I))
+
+
+def game_moneyline(text, names):
+    home = side_match(names[1], text) >= 0.5
+    away = side_match(names[0], text) >= 0.5
+    if re.search(r"\b(champion|championship|premier league|la liga|serie a|bundesliga|ligue 1)\b", text, re.I) and not re.search(r"\bvs\.?\b", text, re.I) and not (home and away):
+        return False
+    if re.search(r"\bwin on\b", text, re.I) and (home or away):
+        return True
+    if re.search(r"\b(draw|tie)\b", text, re.I) and (home or away or re.search(r"\bvs\.?\b", text, re.I)):
+        return True
+    return home and away
+
+
+def empty_book(meta):
+    return {
+        **meta,
+        "houseYes": 0.0,
+        "houseNo": 0.0,
+        "dollars": 0.0,
+        "contracts": 0.0,
+        "trades": 0,
+        "lastTs": 0,
+        "seen": set(),
+        "primed": False,
+    }
+
+
+def apply_house(book, contracts, price, buy_yes):
+    book["trades"] += 1
+    book["contracts"] += contracts
+    book["dollars"] += contracts * price
+    if buy_yes:
+        book["houseYes"] -= contracts * (1 - price)
+        book["houseNo"] += contracts * price
+    else:
+        book["houseNo"] -= contracts * (1 - price)
+        book["houseYes"] += contracts * price
+
+
+def public_book(book):
+    return {
+        "ticker": book["ticker"],
+        "source": book["source"],
+        "kind": book["kind"],
+        "side": book["side"],
+        "strike": book.get("strike"),
+        "label": book.get("label"),
+        "yesOutcome": book.get("yesOutcome"),
+        "last": book.get("last") or 0,
+        "houseYes": book["houseYes"],
+        "houseNo": book["houseNo"],
+        "dollars": book["dollars"],
+        "contracts": book["contracts"],
+        "trades": book["trades"],
+    }
+
+
+def kalshi_events(series, status="open"):
+    rows, cursor = [], ""
+    for _ in range(6):
+        q = {"series_ticker": series, "limit": 200, "status": status}
+        if cursor:
+            q["cursor"] = cursor
+        data = get(f"{KALSHI}/events?{urllib.parse.urlencode(q)}")
+        rows.extend(data.get("events") or [])
+        cursor = data.get("cursor") or ""
+        time.sleep(0.12)
+        if not cursor:
+            break
+    return rows
+
+
+def todays_events(series):
+    rows, seen = [], set()
+    for status in ("open", "settled", "closed"):
+        try:
+            events = kalshi_events(series, status)
+        except Exception:
+            events = []
+        for event in events:
+            ticker = str(event.get("event_ticker") or "")
+            if not ticker or ticker in seen:
+                continue
+            seen.add(ticker)
+            rows.append(event)
+    return rows
+
+
+def parse_kalshi(kind, market, names):
+    title = market.get("yes_sub_title") or market.get("title") or ""
+    last = float(market.get("last_price_dollars") or 0)
+    if kind == "ml":
+        tie = bool(re.search(r"tie|draw", title, re.I))
+        side = "tie" if tie else ("away" if side_match(names[0], title) > side_match(names[1], title) else "home")
+        return {"kind": "ml", "side": side, "strike": None, "label": title, "last": last}
+    if kind == "spread":
+        side = "away" if side_match(names[0], market.get("title") or title) > side_match(names[1], market.get("title") or title) else "home"
+        return {"kind": "spread", "side": side, "strike": float(market.get("floor_strike") or 0), "label": market.get("title") or title, "last": last}
+    return {"kind": "total", "side": "over", "strike": float(market.get("floor_strike") or 0), "label": market.get("title") or title, "last": last}
+
+
+def load_kalshi_trades(book):
+    cursor = ""
+    incremental = book["primed"]
+    min_ts = max(0, int(book["lastTs"]) - 3) if incremental and book["lastTs"] else 0
+    for _ in range(4 if incremental else 40):
+        q = {"ticker": book["ticker"], "limit": 1000}
+        if cursor:
+            q["cursor"] = cursor
+        if min_ts:
+            q["min_ts"] = str(min_ts)
+        data = get(f"{KALSHI}/markets/trades?{urllib.parse.urlencode(q)}")
+        batch = data.get("trades") or []
+        fresh = 0
+        for trade in batch:
+            tid = trade.get("trade_id")
+            if not tid or tid in book["seen"]:
+                continue
+            book["seen"].add(tid)
+            contracts = float(trade.get("count_fp") or 0)
+            yes = float(trade.get("yes_price_dollars") or 0)
+            no = float(trade.get("no_price_dollars") or (1 - yes))
+            side = str(trade.get("taker_outcome_side") or trade.get("taker_side") or "").lower()
+            ts = trade.get("created_time")
+            if ts:
+                try:
+                    book["lastTs"] = max(book["lastTs"], int(datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()))
+                except Exception:
+                    pass
+            if side == "yes":
+                apply_house(book, contracts, yes, True)
+            elif side == "no":
+                apply_house(book, contracts, no, False)
+            else:
+                continue
+            fresh += 1
+        cursor = data.get("cursor") or ""
+        time.sleep(0.05)
+        if not cursor or not batch:
+            break
+        if incremental and fresh == 0:
+            break
+    book["primed"] = True
+
+
+def parse_json_list(value):
+    if isinstance(value, list):
+        return value
+    try:
+        return json.loads(value or "[]")
+    except Exception:
+        return []
+
+
+def classify_poly(market, names):
+    question = str(market.get("question") or "")
+    group = str(market.get("groupItemTitle") or "")
+    text = f"{question} {group}"
+    if skip_market(text):
+        return None
+    outcomes = parse_json_list(market.get("outcomes"))
+    prices = [float(x or 0) for x in parse_json_list(market.get("outcomePrices"))]
+    if re.search(r"spread", text, re.I):
+        hit = re.search(r"(-?\d+(?:\.\d+)?)", text)
+        strike = abs(float(hit.group(1))) if hit else 0
+        team = outcomes[0] if outcomes else question
+        side = "away" if side_match(names[0], team) > side_match(names[1], team) else "home"
+        return {"kind": "spread", "side": side, "strike": strike, "label": question, "yesOutcome": outcomes[0] if outcomes else "", "last": prices[0] if prices else 0}
+    if re.search(r"o/u|over/under|total", text, re.I) and re.search(r"o/u|over", text, re.I):
+        hit = re.search(r"(\d+(?:\.\d+)?)", text)
+        strike = float(hit.group(1)) if hit else 0
+        return {"kind": "total", "side": "over", "strike": strike, "label": question, "yesOutcome": outcomes[0] if outcomes else "Over", "last": prices[0] if prices else 0}
+    if re.search(r"draw|tie", text, re.I):
+        if not game_moneyline(text, names):
+            return None
+        return {"kind": "ml", "side": "tie", "strike": None, "label": question, "yesOutcome": outcomes[0] if outcomes else "Yes", "last": prices[0] if prices else 0}
+    if re.search(r"will .+ win", question, re.I) or len(outcomes) == 2:
+        if not game_moneyline(f"{question} {group}", names):
+            return None
+        won = re.search(r"will (.+) win", question, re.I)
+        team = won.group(1) if won else (outcomes[0] if outcomes else question)
+        home_hit = side_match(names[1], team)
+        away_hit = side_match(names[0], team)
+        if max(home_hit, away_hit) < 0.5 and not re.search(r"vs", question, re.I):
+            return None
+        side = "away" if away_hit > home_hit else "home"
+        if won:
+            yes_outcome = outcomes[0] if outcomes else "Yes"
+            last = prices[0] if prices else 0
+        else:
+            want = names[0] if side == "away" else names[1]
+            yes_outcome = next((o for o in outcomes if side_match(want, o) >= 0.5), outcomes[0] if outcomes else "")
+            last = prices[1] if yes_outcome == (outcomes[1] if len(outcomes) > 1 else None) and len(prices) > 1 else (prices[0] if prices else 0)
+        return {"kind": "ml", "side": side, "strike": None, "label": question, "yesOutcome": yes_outcome, "last": last}
+    return None
+
+
+def load_poly_trades(book):
+    cursor = ""
+    incremental = book["primed"]
+    for _ in range(3 if incremental else 80):
+        q = {"condition": book["conditionId"], "limit": 500}
+        if cursor:
+            q["cursor"] = cursor
+        data = get(f"{POLY}/trades?{urllib.parse.urlencode(q)}")
+        batch = data.get("data") or []
+        fresh = 0
+        for trade in batch:
+            tid = f"{trade.get('transaction_hash') or ''}|{trade.get('timestamp')}|{trade.get('token_id')}|{trade.get('size')}|{trade.get('price')}|{trade.get('side')}|{trade.get('outcome')}"
+            if tid in book["seen"]:
+                continue
+            ts = int(trade.get("timestamp") or 0)
+            if incremental and book["lastTs"] and ts and ts < book["lastTs"] - 3:
+                continue
+            book["seen"].add(tid)
+            size = float(trade.get("size") or 0)
+            price = float(trade.get("price") or 0)
+            outcome = str(trade.get("outcome") or "")
+            side = str(trade.get("side") or "").upper()
+            buy_yes = (side == "BUY" and outcome == book.get("yesOutcome")) or (side == "SELL" and outcome != book.get("yesOutcome"))
+            if ts:
+                book["lastTs"] = max(book["lastTs"], ts)
+            apply_house(book, size, price, buy_yes)
+            fresh += 1
+        cursor = (data.get("pagination") or {}).get("next_cursor") or ""
+        time.sleep(0.03)
+        if not cursor or not batch:
+            break
+        if incremental and fresh == 0:
+            break
+        if incremental and book["lastTs"] and batch:
+            oldest = min(int(trade.get("timestamp") or 0) for trade in batch)
+            if oldest and oldest < book["lastTs"] - 3:
+                break
+    book["primed"] = True
+
+
+SLUG_PREFIX = {"NFL": "nfl", "NCAAF": "cfb", "NBA": "nba", "NCAAB": "cbb", "NHL": "nhl", "MLB": "mlb"}
+
+
+def ticker_day(ticker):
+    hit = re.search(r"(\d{2})([A-Z]{3})(\d{2})", str(ticker or ""))
+    if not hit:
+        return None
+    months = {"JAN": 1, "FEB": 2, "MAR": 3, "APR": 4, "MAY": 5, "JUN": 6, "JUL": 7, "AUG": 8, "SEP": 9, "OCT": 10, "NOV": 11, "DEC": 12}
+    month = months.get(hit.group(2))
+    if not month:
+        return None
+    return datetime(2000 + int(hit.group(1)), month, int(hit.group(3)))
+
+
+def slug_candidates(game):
+    prefix = SLUG_PREFIX.get(game.get("sport"))
+    sub = str(game.get("sub") or "").split("(")[0]
+    parts = re.split(r"\s+vs\.?\s+", sub, flags=re.I)
+    day = ticker_day(game.get("event") or game.get("key"))
+    if not prefix or len(parts) != 2 or not day:
+        return []
+    codes = [re.sub(r"[^a-z0-9]", "", part.lower()) for part in parts]
+    if not all(codes):
+        return []
+    out = []
+    for delta in (0, 1, -1):
+        stamp_day = (day + timedelta(days=delta)).strftime("%Y-%m-%d")
+        out.append(f"{prefix}-{codes[0]}-{codes[1]}-{stamp_day}")
+        out.append(f"{prefix}-{codes[1]}-{codes[0]}-{stamp_day}")
+    return out
+
+
+def poly_flipped(game, event, names, poly_names):
+    slug = str(event.get("slug") or "")
+    sub = str(game.get("sub") or "").split("(")[0]
+    parts = re.split(r"\s+vs\.?\s+", sub, flags=re.I)
+    if len(parts) == 2:
+        away = re.sub(r"[^a-z0-9]", "", parts[0].lower())
+        home = re.sub(r"[^a-z0-9]", "", parts[1].lower())
+        if away and home and f"-{home}-{away}-" in slug:
+            return True
+        if away and home and f"-{away}-{home}-" in slug:
+            return False
+    if not poly_names:
+        return False
+    straight = side_match(names[0], poly_names[0]) + side_match(names[1], poly_names[1])
+    flipped = side_match(names[0], poly_names[1]) + side_match(names[1], poly_names[0])
+    return flipped > straight + 0.2
+
+
+def find_poly(matchup, names, start_ms, game=None):
+    cache_key = (game or {}).get("key") or matchup
+    hit = _poly_events.get(cache_key)
+    if hit and time.time() - hit[0] < 180:
+        return hit[1]
+    found = find_poly_uncached(matchup, names, start_ms, game)
+    _poly_events[cache_key] = (time.time(), found)
+    return found
+
+
+def find_poly_uncached(matchup, names, start_ms, game=None):
+    queries = [f"{names[0]} {names[1]}", f"{tokens(names[0])[-1]} {tokens(names[1])[-1]}"]
+    if game and game.get("sub"):
+        queries.append(str(game["sub"]).split("(")[0])
+    found = []
+    for slug in slug_candidates(game or {}):
+        try:
+            rows = get(f"{GAMMA}/events?slug={urllib.parse.quote(slug)}", tries=2)
+        except Exception:
+            rows = []
+        if rows:
+            found.append(rows[0])
+            break
+    events, seen = [], set()
+    for query in queries:
+        try:
+            data = get(f"{GAMMA}/public-search?q={urllib.parse.quote(query)}", tries=3)
+        except Exception:
+            continue
+        for event in data.get("events") or []:
+            key = event.get("slug") or event.get("id")
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            events.append(event)
+    ranked = []
+    for event in events:
+        if skip_market(event.get("title") or ""):
+            continue
+        rank = match_title(matchup, event.get("title") or "")
+        if rank < 0.66:
+            continue
+        when = event.get("startTime") or event.get("eventDate") or event.get("endDate")
+        hours = 12
+        if when and start_ms:
+            try:
+                hours = abs(datetime.fromisoformat(str(when).replace("Z", "+00:00")).timestamp() * 1000 - start_ms) / 3600000
+            except Exception:
+                hours = 12
+        if hours > 36:
+            continue
+        ranked.append((rank - hours / 100, event))
+    if found:
+        slug = found[0].get("slug")
+    elif ranked:
+        ranked.sort(key=lambda row: row[0], reverse=True)
+        slug = ranked[0][1].get("slug")
+    else:
+        return []
+    out = []
+    for event_slug in (slug, f"{slug}-more-markets"):
+        try:
+            rows = get(f"{GAMMA}/events?slug={urllib.parse.quote(event_slug)}", tries=3)
+        except Exception:
+            continue
+        if rows:
+            out.append(rows[0])
+    return out
+
+
+def kalshi_books(game):
+    names = halves(game["matchup"])
+    books = []
+    suffix = "-".join(game["event"].split("-")[1:])
+    family = game["event"].split("-")[0].replace("GAME", "")
+    for kind, ticker in (("ml", f"{family}GAME-{suffix}"), ("spread", f"{family}SPREAD-{suffix}"), ("total", f"{family}TOTAL-{suffix}")):
+        try:
+            markets = get(f"{KALSHI}/events/{urllib.parse.quote(ticker)}").get("markets") or []
+        except Exception:
+            continue
+        time.sleep(0.08)
+        jobs = []
+        for market in markets:
+            if float(market.get("volume_fp") or 0) <= 0:
+                continue
+            title = f"{market.get('title') or ''} {market.get('yes_sub_title') or ''}"
+            if skip_market(title):
+                continue
+            key = market["ticker"]
+            if key not in _books:
+                meta = parse_kalshi(kind, market, names)
+                _books[key] = empty_book({**meta, "ticker": key, "source": "Kalshi"})
+            else:
+                _books[key]["last"] = float(market.get("last_price_dollars") or _books[key].get("last") or 0)
+            jobs.append(key)
+            if not game.get("startMs") and market.get("expected_expiration_time"):
+                try:
+                    game["startMs"] = int(datetime.fromisoformat(market["expected_expiration_time"].replace("Z", "+00:00")).timestamp() * 1000)
+                except Exception:
+                    pass
+        def pull(key):
+            try:
+                load_kalshi_trades(_books[key])
+            except Exception:
+                return None
+            return public_book(_books[key]) if _books[key]["primed"] else None
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            for book in pool.map(pull, jobs):
+                if book:
+                    books.append(book)
+    _game_books[game["key"]] = [book["ticker"] for book in books]
+    return books
+
+
+def poly_books(game):
+    names = halves(game["matchup"])
+    books = []
+    jobs = []
+    for event in find_poly(game["matchup"], names, game.get("startMs"), game):
+        poly_names = halves(event.get("title") or "") or names
+        flipped = poly_flipped(game, event, names, poly_names)
+        for market in event.get("markets") or []:
+            if not market.get("conditionId") or float(market.get("volume") or 0) <= 0:
+                continue
+            meta = classify_poly(market, poly_names)
+            if not meta:
+                continue
+            if flipped and meta.get("side") in ("home", "away"):
+                meta["side"] = "away" if meta["side"] == "home" else "home"
+            key = f"poly:{market['conditionId']}"
+            if key not in _books:
+                _books[key] = empty_book({**meta, "ticker": key, "conditionId": market["conditionId"], "source": "Polymarket"})
+            else:
+                _books[key]["last"] = meta.get("last") or _books[key].get("last") or 0
+            jobs.append(key)
+    def pull(key):
+        try:
+            load_poly_trades(_books[key])
+        except Exception:
+            return None
+        return public_book(_books[key]) if _books[key]["primed"] else None
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for book in pool.map(pull, jobs):
+            if book:
+                books.append(book)
+    known = _game_books.get(game["key"]) or []
+    _game_books[game["key"]] = list(dict.fromkeys(known + [book["ticker"] for book in books]))
+    return books
+
+
+def discover():
+    today = stamp()
+    games = []
+    for sport, game_series, _spread, _total in US:
+        try:
+            events = todays_events(game_series)
+        except Exception:
+            events = []
+        for event in events:
+            ticker = str(event.get("event_ticker") or "")
+            if today not in ticker:
+                continue
+            title = str(event.get("title") or "").split(":")[0]
+            parts = re.split(r"\s+vs\.?\s+", title, flags=re.I)
+            if len(parts) != 2:
+                continue
+            games.append({
+                "key": ticker,
+                "sport": sport,
+                "matchup": f"{parts[0].strip()} VS {parts[1].strip()}",
+                "event": ticker,
+                "sub": event.get("sub_title") or "",
+                "startMs": None,
+            })
+    for series in SOCCER:
+        try:
+            events = todays_events(series)
+        except Exception:
+            events = []
+        for event in events:
+            ticker = str(event.get("event_ticker") or "")
+            if today not in ticker:
+                continue
+            title = str(event.get("title") or "").split(":")[0]
+            parts = re.split(r"\s+vs\.?\s+", title, flags=re.I)
+            if len(parts) != 2:
+                continue
+            games.append({
+                "key": ticker,
+                "sport": "SOCCER",
+                "matchup": f"{parts[1].strip()} VS {parts[0].strip()}",
+                "event": ticker,
+                "sub": event.get("sub_title") or "",
+                "startMs": None,
+            })
+    return games
+
+
+def restore_book(raw):
+    book = empty_book({
+        "ticker": raw.get("ticker"),
+        "source": raw.get("source"),
+        "kind": raw.get("kind"),
+        "side": raw.get("side"),
+        "strike": raw.get("strike"),
+        "label": raw.get("label"),
+        "yesOutcome": raw.get("yesOutcome"),
+        "last": raw.get("last") or 0,
+        "conditionId": raw.get("conditionId"),
+    })
+    book["houseYes"] = float(raw.get("houseYes") or 0)
+    book["houseNo"] = float(raw.get("houseNo") or 0)
+    book["dollars"] = float(raw.get("dollars") or 0)
+    book["contracts"] = float(raw.get("contracts") or 0)
+    book["trades"] = int(raw.get("trades") or 0)
+    book["lastTs"] = int(raw.get("lastTs") or 0)
+    book["seen"] = set(raw.get("seen") or [])
+    book["primed"] = bool(raw.get("primed"))
+    return book
+
+
+def restore_state():
+    global _ready_once
+    if not os.path.exists(STATE):
+        return
+    try:
+        with open(STATE, encoding="utf-8") as fh:
+            saved = json.load(fh)
+    except Exception:
+        return
+    for key, raw in (saved.get("books") or {}).items():
+        if key and raw:
+            _books[key] = restore_book(raw)
+    _game_books.update(saved.get("games") or {})
+    _ready_once = bool(saved.get("primed"))
+
+
+def save_state():
+    payload = {
+        "primed": _ready_once,
+        "books": {
+            key: {
+                **public_book(book),
+                "conditionId": book.get("conditionId"),
+                "lastTs": book.get("lastTs") or 0,
+                "primed": bool(book.get("primed")),
+                "seen": list(book.get("seen") or []),
+            }
+            for key, book in _books.items()
+        },
+        "games": _game_books,
+    }
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    tmp = STATE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh)
+    os.replace(tmp, STATE)
+
+
+def refresh_known(game):
+    keys = _game_books.get(game["key"]) or []
+    if not keys or any(not (_books.get(key) or {}).get("primed") for key in keys):
+        return None
+    books = []
+    for key in keys:
+        book = _books[key]
+        try:
+            if book.get("source") == "Kalshi":
+                load_kalshi_trades(book)
+            else:
+                load_poly_trades(book)
+        except Exception:
+            pass
+        if book.get("primed"):
+            books.append(public_book(book))
+    return books
+
+
+def publish(games, building):
+    payload = {
+        "updatedAt": datetime.now(timezone.utc).isoformat(),
+        "building": building,
+        "primed": _ready_once and not building,
+        "ready": len(games),
+        "total": _state.get("total") or len(games),
+        "games": games,
+    }
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    tmp = OUT + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh)
+    os.replace(tmp, OUT)
+    with _lock:
+        _state.clear()
+        _state.update(payload)
+
+
+def cycle():
+    global _ready_once
+    found = discover()
+    refreshing = _ready_once and bool(_state.get("games"))
+    previous = {row["key"]: row for row in (_state.get("games") or [])}
+    seen = {game["key"] for game in found}
+    for key, row in previous.items():
+        if key in seen:
+            continue
+        found.append({
+            "key": key,
+            "sport": row.get("sport"),
+            "matchup": row.get("matchup"),
+            "event": key,
+            "sub": row.get("sub") or "",
+            "startMs": row.get("startMs"),
+        })
+    with _lock:
+        _state["total"] = len(found)
+        if not refreshing:
+            _state["building"] = True
+            _state["ready"] = 0
+    done = []
+    for game in found:
+        books = []
+        try:
+            books.extend(kalshi_books(game))
+        except Exception:
+            pass
+        try:
+            books.extend(poly_books(game))
+        except Exception:
+            pass
+        row = {
+            "key": game["key"],
+            "sport": game["sport"],
+            "matchup": game["matchup"],
+            "startMs": game.get("startMs") or (previous.get(game["key"]) or {}).get("startMs"),
+            "books": books,
+        }
+        done.append(row)
+        if refreshing:
+            merged = []
+            seen = set()
+            for item in done:
+                merged.append(item)
+                seen.add(item["key"])
+            for key, item in previous.items():
+                if key not in seen:
+                    merged.append(item)
+            publish(merged, False)
+        else:
+            publish(done, True)
+        save_state()
+        mode = "refresh" if refreshing else "count"
+        print(f"heat cache {mode} {len(done)}/{len(found)} {game['matchup']} books {len(books)}", flush=True)
+    _ready_once = True
+    publish(done, False)
+    save_state()
+
+
+def loop():
+    while True:
+        try:
+            cycle()
+        except Exception as err:
+            print(f"heat cache error: {err}", flush=True)
+        time.sleep(20)
+
+
+if __name__ == "__main__":
+    restore_state()
+    if os.path.exists(OUT):
+        try:
+            with open(OUT, encoding="utf-8") as fh:
+                saved = json.load(fh)
+            with _lock:
+                _state.update(saved)
+        except Exception:
+            pass
+    cycle()
+    snap = snapshot()
+    if snap.get("building") or not snap.get("games"):
+        raise SystemExit("heat cache did not finish")
+    print(f"wrote {OUT} games {len(snap['games'])}", flush=True)
+
+
+def start_cache():
+    global _started, _ready_once
+    if _started:
+        return
+    _started = True
+    restore_state()
+    if os.path.exists(OUT):
+        try:
+            with open(OUT, encoding="utf-8") as fh:
+                saved = json.load(fh)
+            with _lock:
+                _state.update(saved)
+            if saved.get("games") and not saved.get("building"):
+                _ready_once = _ready_once or bool(_books)
+        except Exception:
+            pass
+    thread = threading.Thread(target=loop, name="heat-cache", daemon=True)
+    thread.start()

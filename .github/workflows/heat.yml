@@ -1,0 +1,64 @@
+name: Snapshot heat map
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "heatmap.js"
+      - "scripts/heat_cache.py"
+      - ".github/workflows/heat.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: snapshot-heat
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Count Kalshi and Polymarket house books
+        run: python scripts/heat_cache.py
+
+      - name: Commit snapshot
+        run: |
+          set -euo pipefail
+          git config user.name "orderbook-heat-bot"
+          git config user.email "orderbook-heat-bot@users.noreply.github.com"
+          branch="${GITHUB_REF_NAME}"
+
+          try_commit_push() {
+            git add heat/books.json
+            if git diff --staged --quiet; then
+              echo "No heat-map changes."
+              return 0
+            fi
+            git commit -m "chore: update heat map books"
+            git push origin "HEAD:${branch}"
+          }
+
+          if try_commit_push; then
+            exit 0
+          fi
+
+          for attempt in 1 2 3 4 5; do
+            echo "Push rejected (attempt ${attempt}/5); re-running from origin/${branch}..."
+            git fetch origin "${branch}"
+            git reset --hard "origin/${branch}"
+            python scripts/heat_cache.py
+            if try_commit_push; then
+              exit 0
+            fi
+            sleep $((attempt * 2))
+          done
+          echo "Failed to push after retries"
+          exit 1
