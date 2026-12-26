@@ -1,0 +1,12 @@
+---
+description: Commit and push orderbook-digest changes as soon as they are made
+alwaysApply: true
+---
+
+# Auto push
+
+When a change to this repo is finished, commit it and push it to `origin/main` without waiting to be asked.
+
+- Commit only the files that belong to the change.
+- Do not commit `heat/state.json`, `__pycache__`, secrets, or unused scripts.
+- If the push is rejected, fetch, rebase, and push again. Do not force push.
