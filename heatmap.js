@@ -2161,16 +2161,16 @@
     return rank && Number.isFinite(rank.dog) ? heatScores(rank) : null;
   }
 
-  function leftColumnGap(map) {
+  function leftColumnGap(map, side) {
     const top = map && map.cells && map.cells[0] && map.cells[0][0];
     const mid = map && map.cells && map.cells[1] && map.cells[1][0];
     if (!top || !mid || top.pl == null || mid.pl == null) return null;
-    return mid.pl - top.pl;
+    return side === 'FAV' ? top.pl - mid.pl : mid.pl - top.pl;
   }
 
-  function capFlatTen(score, map) {
+  function capFlatTen(score, map, side) {
     if (score !== 10) return score;
-    const gap = leftColumnGap(map);
+    const gap = leftColumnGap(map, side);
     return gap != null && gap >= 200000 ? 10 : 9;
   }
 
@@ -2204,7 +2204,7 @@
       const heatReady = !!(heatScorePair && (heatScorePair.dogScore > 0 || heatScorePair.favScore > 0));
       const heatSide = heatReady ? pickSide(heatScorePair.dogScore, heatScorePair.favScore) : '';
       const rawHeat = heatReady ? outOfTen(heatSide === 'DOG' ? heatScorePair.dogScore : heatScorePair.favScore) : null;
-      const heatScore = heatSide === 'DOG' ? capFlatTen(rawHeat, map) : rawHeat;
+      const heatScore = capFlatTen(rawHeat, map, heatSide);
       const countSide = counted ? pickSide(dogDisp, favDisp) : '';
       const countScore = countSide === 'DOG' ? dogDisp : favDisp;
       if (!heatReady && !counted) continue;
