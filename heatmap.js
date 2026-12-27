@@ -454,12 +454,22 @@
     ['MLB', 'cardinals'], ['MLB', 'rays'], ['MLB', 'rangers'], ['MLB', 'blue jays'], ['MLB', 'nationals'],
   ];
 
-  function officialName(name, sport, espn) {
-    if (espn) return espn;
+  function officialName(name, sport) {
     const table = PRO_TEAMS[sportKey(sport)];
     const hit = table && table[nickKey(name)];
     if (hit) return hit;
     return pretty(name).replace(/\bSt\.$/, 'State');
+  }
+
+  function fullerName(espn, fallback) {
+    const live = String(espn || '').trim();
+    const known = String(fallback || '').trim();
+    if (!live) return known;
+    if (!known) return pretty(live);
+    const a = live.toLowerCase();
+    const b = known.toLowerCase();
+    if (a.includes(b) || b.includes(a)) return live.length >= known.length ? pretty(live) : known;
+    return pretty(live);
   }
 
   function matchupTitle(game) {
@@ -472,8 +482,8 @@
     if (!raw) return null;
     const row = live || cacheLive(game) || heat.scores.get(game.key) || null;
     return {
-      away: officialName(raw.away, game.sport, row && row.awayName),
-      home: officialName(raw.home, game.sport, row && row.homeName),
+      away: fullerName(row && row.awayName, officialName(raw.away, game.sport)),
+      home: fullerName(row && row.homeName, officialName(raw.home, game.sport)),
     };
   }
 
