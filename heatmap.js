@@ -2611,9 +2611,14 @@
     return !!(day && day < slateDate(Date.now()) && gameFinal(game));
   }
 
+  function futureSlate(game) {
+    const day = gameDay(game);
+    return !!(day && day > slateDate(Date.now()));
+  }
+
   function visibleGames() {
     const games = heat.games.filter((game) => {
-      if (!collegeGameOk(game)) return false;
+      if (futureSlate(game) || !collegeGameOk(game)) return false;
       if (!soccerSport(game.sport)) return true;
       const map = heat.maps.get(game.key);
       if (!map || map.error) return false;
