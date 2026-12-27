@@ -625,8 +625,10 @@
     return pool.slice().sort((a, b) => Math.abs((Number(a.last) || 0.5) - 0.5) - Math.abs((Number(b.last) || 0.5) - 0.5) || (b.dollars || 0) - (a.dollars || 0))[0];
   }
 
-  function impliedYes(book) {
-    return clamp(Number(book.last) || 0.5, 0.02, 0.98);
+  function quotedYes(book) {
+    const price = Number(book && book.last);
+    if (!Number.isFinite(price) || price <= 0 || price >= 1) return null;
+    return clamp(price, 0.02, 0.98);
   }
 
   function distFromLadder(points, overAt) {
@@ -664,8 +666,14 @@
     const totals = [];
     for (let t = 0; t <= range.maxTotal; t += 1) totals.push(t);
     const overAt = new Map();
+    const overWeight = new Map();
     for (const book of books.filter((b) => b.kind === 'total' && Number.isFinite(b.strike))) {
-      overAt.set(book.strike, impliedYes(book));
+      const price = quotedYes(book);
+      if (price == null) continue;
+      const weight = Number(book.dollars) || 0;
+      if (overAt.has(book.strike) && weight < (overWeight.get(book.strike) || 0)) continue;
+      overAt.set(book.strike, price);
+      overWeight.set(book.strike, weight);
     }
     const totalP = distFromLadder(totals, overAt);
 
@@ -674,9 +682,13 @@
     const marginP = {};
     for (const m of margins) marginP[m] = 0;
     if (soccer) {
-      const home = books.filter((b) => b.kind === 'ml' && b.side === 'home').reduce((n, b) => n + impliedYes(b), 0);
-      const away = books.filter((b) => b.kind === 'ml' && b.side === 'away').reduce((n, b) => n + impliedYes(b), 0);
-      const tie = books.filter((b) => b.kind === 'ml' && b.side === 'tie').reduce((n, b) => n + impliedYes(b), 0);
+      const quoted = (rows) => rows.map(quotedYes).filter((price) => price != null);
+      const homePrices = quoted(books.filter((b) => b.kind === 'ml' && b.side === 'home'));
+      const awayPrices = quoted(books.filter((b) => b.kind === 'ml' && b.side === 'away'));
+      const tiePrices = quoted(books.filter((b) => b.kind === 'ml' && b.side === 'tie'));
+      const home = homePrices.reduce((n, price) => n + price, 0);
+      const away = awayPrices.reduce((n, price) => n + price, 0);
+      const tie = tiePrices.reduce((n, price) => n + price, 0);
       const z = home + away + tie || 1;
       marginP[0] = tie / z;
       const homeSpreads = books.filter((b) => b.kind === 'spread' && b.side === 'home').sort((a, b) => a.strike - b.strike);
@@ -685,21 +697,23 @@
       let awayLeft = away / z;
       for (let m = 1; m <= range.maxMargin; m += 1) {
         const cover = homeSpreads.find((b) => b.strike === m - 0.5);
-        const next = cover ? impliedYes(cover) : homeLeft * 0.35;
+        const coverPrice = cover ? quotedYes(cover) : null;
+        const next = coverPrice == null ? homeLeft * 0.35 : coverPrice;
         const p = Math.max(0, homeLeft - next);
         marginP[m] = p;
         homeLeft = Math.max(0, homeLeft - p);
       }
       for (let m = 1; m <= range.maxMargin; m += 1) {
         const cover = awaySpreads.find((b) => b.strike === m - 0.5);
-        const next = cover ? impliedYes(cover) : awayLeft * 0.35;
+        const coverPrice = cover ? quotedYes(cover) : null;
+        const next = coverPrice == null ? awayLeft * 0.35 : coverPrice;
         const p = Math.max(0, awayLeft - next);
         marginP[-m] = p;
         awayLeft = Math.max(0, awayLeft - p);
       }
     } else {
-      const homeMl = books.filter((b) => b.kind === 'ml' && b.side === 'home').map(impliedYes);
-      const awayMl = books.filter((b) => b.kind === 'ml' && b.side === 'away').map(impliedYes);
+      const homeMl = books.filter((b) => b.kind === 'ml' && b.side === 'home').map(quotedYes).filter((price) => price != null);
+      const awayMl = books.filter((b) => b.kind === 'ml' && b.side === 'away').map(quotedYes).filter((price) => price != null);
       const pHome = homeMl.length ? homeMl.reduce((a, b) => a + b, 0) / homeMl.length : 0.5;
       const pAway = awayMl.length ? awayMl.reduce((a, b) => a + b, 0) / awayMl.length : 1 - pHome;
       const z = pHome + pAway || 1;
@@ -707,7 +721,8 @@
       const awaySpreads = books.filter((b) => b.kind === 'spread' && b.side === 'away');
       const cover = (rows, strike, fallback) => {
         const hit = rows.find((b) => Math.abs(b.strike - strike) < 0.01);
-        return hit ? impliedYes(hit) : fallback;
+        const price = hit ? quotedYes(hit) : null;
+        return price == null ? fallback : price;
       };
       let homeLeft = pHome / z;
       let awayLeft = pAway / z;
@@ -758,10 +773,10 @@
   }
 
   function favoriteOf(books, names) {
-    const home = books.filter((b) => b.kind === 'ml' && b.side === 'home');
-    const away = books.filter((b) => b.kind === 'ml' && b.side === 'away');
-    const hp = home.length ? home.reduce((n, b) => n + impliedYes(b), 0) / home.length : 0;
-    const ap = away.length ? away.reduce((n, b) => n + impliedYes(b), 0) / away.length : 0;
+    const home = books.filter((b) => b.kind === 'ml' && b.side === 'home').map(quotedYes).filter((price) => price != null);
+    const away = books.filter((b) => b.kind === 'ml' && b.side === 'away').map(quotedYes).filter((price) => price != null);
+    const hp = home.length ? home.reduce((n, price) => n + price, 0) / home.length : 0;
+    const ap = away.length ? away.reduce((n, price) => n + price, 0) / away.length : 0;
     return hp >= ap ? { side: 'home', name: names.home, dog: names.away } : { side: 'away', name: names.away, dog: names.home };
   }
 
@@ -1219,7 +1234,8 @@
     const kalshi = rows.filter((b) => b.source === 'Kalshi');
     const pool = kalshi.length ? kalshi : rows;
     if (!pool.length) return `${pretty(fav.name)} ML`;
-    const price = pool.reduce((n, b) => n + impliedYes(b), 0) / pool.length;
+    const prices = pool.map(quotedYes).filter((price) => price != null);
+    const price = prices.length ? prices.reduce((n, value) => n + value, 0) / prices.length : 0.5;
     return `${pretty(fav.name)} ${americanFromProb(price)}`;
   }
 
