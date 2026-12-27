@@ -69,6 +69,27 @@
   const note = document.getElementById('heatNote');
   const sortBar = document.getElementById('heatSort');
   const diamond = document.getElementById('heatDiamond');
+  let scrollHoldUntil = 0;
+  let renderTimer = 0;
+  let lastGridHtml = '';
+  let lastDiamondHtml = '';
+  let lastSportsHtml = '';
+
+  function holdScroll() {
+    scrollHoldUntil = Date.now() + 180;
+  }
+
+  function scrollHeld() {
+    return Date.now() < scrollHoldUntil;
+  }
+
+  function queueRender() {
+    if (renderTimer) return;
+    renderTimer = setTimeout(() => {
+      renderTimer = 0;
+      render();
+    }, 180);
+  }
 
   const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const KEEP_CASE = new Set(['fc', 'cf', 'afc', 'sc', 'bk', 'fk', 'sk', 'lsu', 'ucf', 'usc', 'ucla', 'unlv', 'byu', 'smu', 'tcu', 'unc', 'usf', 'fiu', 'fau', 'uab', 'utep', 'utsa', 'fdu', 'liu', 'njit', 'uic', 'uconn', 'qpr']);
@@ -2652,7 +2673,10 @@
     }
     const sports = tileSports();
     if (heat.heatSport !== 'all' && !sports.includes(heat.heatSport)) heat.heatSport = 'all';
-    bar.innerHTML = sports.map((sport) => `<button type="button" class="chip${heat.heatSport === sport ? ' on' : ''}" data-sport="${esc(sport)}" data-heat-sport="${esc(sport)}">${esc(sport)}</button>`).join('');
+    const html = sports.map((sport) => `<button type="button" class="chip${heat.heatSport === sport ? ' on' : ''}" data-sport="${esc(sport)}" data-heat-sport="${esc(sport)}">${esc(sport)}</button>`).join('');
+    if (html === lastSportsHtml) return;
+    lastSportsHtml = html;
+    bar.innerHTML = html;
   }
 
   function scoreboardFetchUrls(sport, date) {
@@ -3001,16 +3025,24 @@
 
   function renderDiamond() {
     if (!diamond) return;
+    const html = diamondHtml();
+    if (html === lastDiamondHtml) return;
     const keepTip = !!(diamond.querySelector('.diamond-worst-wrap:focus-within'));
-    diamond.innerHTML = diamondHtml();
+    diamond.innerHTML = html;
+    lastDiamondHtml = html;
     if (keepTip) {
       const btn = diamond.querySelector('.diamond-worst');
       if (btn) btn.focus({ preventScroll: true });
     }
   }
 
-  function render() {
+  function render(force) {
     if (!grid) return;
+    if (!force && scrollHeld() && grid.childElementCount) {
+      if (note) note.textContent = heat.status;
+      queueRender();
+      return;
+    }
     if (note) note.textContent = heat.status;
     rateGames(heat.games.filter((game) => {
       if (!soccerSport(game.sport)) return true;
@@ -3021,11 +3053,12 @@
     renderDiamond();
     renderHeatSports();
     const games = tileGames();
-    if (!games.length) {
-      grid.innerHTML = `<div class="empty">${heat.heatSport === 'all' ? 'No heat maps for today’s slate yet.' : `No ${esc(heat.heatSport)} heat maps right now.`}</div>`;
-      return;
-    }
-    grid.innerHTML = games.map(cardHtml).join('');
+    const html = games.length
+      ? games.map(cardHtml).join('')
+      : `<div class="empty">${heat.heatSport === 'all' ? 'No heat maps for today’s slate yet.' : `No ${esc(heat.heatSport)} heat maps right now.`}</div>`;
+    if (html === lastGridHtml) return;
+    lastGridHtml = html;
+    grid.innerHTML = html;
   }
 
   async function refreshDigest() {
@@ -3173,7 +3206,6 @@
       try {
         const live = await espnLive(game);
         heat.maps.set(game.key, buildMap(game, books, live || rememberLive(game, cacheLive(game))));
-        if (live && live.state === 'in') render();
       } catch { /* keep the last good map */ }
     }
     render();
@@ -3228,14 +3260,14 @@
       if (sport) {
         const next = sport.dataset.heatSport;
         heat.heatSport = heat.heatSport === next ? 'all' : next;
-        render();
+        render(true);
         return;
       }
       const btn = event.target.closest('[data-sort]');
       if (!btn) return;
       heat.sort = btn.dataset.sort;
       for (const chip of sortBar.querySelectorAll('[data-sort]')) chip.classList.toggle('on', chip === btn);
-      render();
+      render(true);
     });
   }
 
@@ -3246,7 +3278,7 @@
       const key = btn.closest('.heat-card').dataset.key;
       if (heat.expanded.has(key)) heat.expanded.delete(key);
       else heat.expanded.add(key);
-      render();
+      render(true);
     });
   }
 
@@ -3276,7 +3308,7 @@
 
   window.heatTab = {
     show() {
-      render();
+      render(true);
       if (!heat.games.length) boot();
     },
     wake,
@@ -3297,6 +3329,10 @@
   document.addEventListener('visibilitychange', wake);
   window.addEventListener('pageshow', wake);
   window.addEventListener('online', wake);
+  window.addEventListener('scroll', holdScroll, { passive: true });
+  window.addEventListener('touchstart', holdScroll, { passive: true });
+  window.addEventListener('touchmove', holdScroll, { passive: true });
+  window.addEventListener('wheel', holdScroll, { passive: true });
 
   boot();
 })();

@@ -29,6 +29,10 @@ html, body {
   color: var(--text);
 }
 
+@media (max-width: 800px) {
+  html, body { background: var(--bg); }
+}
+
 body { padding: 12px 12px 32px; }
 
 .page {
@@ -1325,6 +1329,7 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
   gap: 10px;
+  overflow-anchor: none;
 }
 
 .heat-card {
@@ -1332,6 +1337,9 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 10px 12px 12px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 640px;
+  contain: layout paint style;
 }
 
 .heat-card.live { box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.35); }
