@@ -2126,7 +2126,7 @@
       const heatScorePair = rank && Number.isFinite(rank.dog) ? heatScores(rank) : null;
       const heatReady = !!(heatScorePair && (heatScorePair.dogScore > 0 || heatScorePair.favScore > 0));
       const heatSide = heatReady ? pickSide(heatScorePair.dogScore, heatScorePair.favScore) : '';
-      const heatScore = heatSide === 'DOG' ? heatScorePair.dogScore : heatScorePair.favScore;
+      const heatScore = heatReady ? (heatSide === 'DOG' ? heatScorePair.dogScore : heatScorePair.favScore) : null;
       const countSide = counted ? pickSide(dogDisp, favDisp) : '';
       const countScore = countSide === 'DOG' ? dogDisp : favDisp;
       if (!heatReady && !counted) continue;
