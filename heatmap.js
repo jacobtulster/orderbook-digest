@@ -955,6 +955,7 @@
   function marginLabel(band, names) {
     if (band.lo != null && Math.abs(band.lo + 0.5) < 0.001 && band.hi != null && Math.abs(band.hi - 0.5) < 0.001) return 'Tie';
     if (band.lo != null && Math.abs(band.lo + 0.5) < 0.001 && band.hi == null) return `${pretty(names.home)} win or tie`;
+    if (band.hi != null && band.hi > 0 && band.hi <= 0.5 && (band.lo == null || band.lo < -0.001)) return `${pretty(names.away)} win or tie`;
     if (band.hi != null && band.hi <= 0) {
       const least = Math.floor(-band.hi) + 1;
       const most = band.lo == null ? null : Math.ceil(-band.lo) - 1;
@@ -1836,20 +1837,48 @@
     return Number.POSITIVE_INFINITY;
   }
 
-  function sideResult(game, who) {
-    const map = heat.maps.get(game.key);
-    if (!map || map.error || !map.fav || !Array.isArray(map.scores)) return null;
-    const favHome = map.fav.side === 'home';
-    const rows = map.scores.filter((score) => {
-      if (score.open === false) return false;
-      const favWon = favHome ? score.home > score.away : score.away > score.home;
-      const dogWon = favHome ? score.away > score.home : score.home > score.away;
-      return who === 'dog' ? dogWon : favWon;
-    });
+  function bucketPl(scores, test) {
+    const rows = scores.filter((score) => score.open !== false && test(score));
     if (!rows.length) return null;
     const weight = rows.reduce((n, score) => n + (score.p || 0), 0);
     if (!weight) return rows.reduce((n, score) => n + (score.pl || 0), 0) / rows.length;
     return rows.reduce((n, score) => n + (score.pl || 0) * (score.p || 0), 0) / weight;
+  }
+
+  function rowTest(row) {
+    if (!row) return null;
+    if (row.test) return row.test;
+    if (row.band) return (score) => bandHas(row.band, score.marginHome);
+    return null;
+  }
+
+  function sideRank(game) {
+    const map = heat.maps.get(game.key);
+    if (!map || map.error || !map.fav || !Array.isArray(map.scores)) return null;
+    const favHome = map.fav.side === 'home';
+    const margin = (score) => (favHome ? score.marginHome : -score.marginHome);
+    const dogWin = bucketPl(map.scores, (score) => margin(score) < 0);
+    const open = map.scores.filter((score) => score.open !== false);
+    const bands = (map.rows || []).map((row) => {
+      const test = rowTest(row);
+      if (!test) return null;
+      const hit = open.filter(test);
+      if (!hit.length) return null;
+      const margins = hit.map(margin);
+      return {
+        pl: bucketPl(map.scores, test),
+        lo: Math.min(...margins),
+        hi: Math.max(...margins),
+      };
+    }).filter(Boolean);
+    const dogBand = bands.find((band) => band.hi < 0) || bands.find((band) => band.hi <= 0 && band.lo < 0);
+    const dog = dogBand && dogBand.pl != null ? dogBand.pl : dogWin;
+    const favBands = bands.filter((band) => band.lo >= 1).sort((a, b) => a.lo - b.lo || a.hi - b.hi);
+    if (favBands.length < 2) return { gap: null, dog };
+    const close = favBands[0];
+    const beyond = favBands[favBands.length - 1];
+    const gap = close.pl == null || beyond.pl == null ? null : close.pl - beyond.pl;
+    return { gap, dog };
   }
 
   function gameFinal(game) {
@@ -1873,12 +1902,29 @@
       return games.sort((a, b) => {
         const done = finalsLast(a, b);
         if (done) return done;
-        const left = sideResult(a, heat.sort);
-        const right = sideResult(b, heat.sort);
-        if (left == null && right == null) return Math.abs(gameClock(a) - now) - Math.abs(gameClock(b) - now);
-        if (left == null) return 1;
-        if (right == null) return -1;
-        return right - left || Math.abs(gameClock(a) - now) - Math.abs(gameClock(b) - now);
+        const left = sideRank(a);
+        const right = sideRank(b);
+        const clock = Math.abs(gameClock(a) - now) - Math.abs(gameClock(b) - now);
+        if (!left && !right) return clock;
+        if (!left) return 1;
+        if (!right) return -1;
+        if (heat.sort === 'fav') {
+          if (left.dog == null && right.dog == null) return clock;
+          if (left.dog == null) return 1;
+          if (right.dog == null) return -1;
+          return left.dog - right.dog || clock;
+        }
+        if (left.gap == null && right.gap == null) {
+          if (left.dog == null && right.dog == null) return clock;
+          if (left.dog == null) return 1;
+          if (right.dog == null) return -1;
+          return right.dog - left.dog || clock;
+        }
+        if (left.gap == null) return 1;
+        if (right.gap == null) return -1;
+        const dogLeft = left.dog == null ? -Infinity : left.dog;
+        const dogRight = right.dog == null ? -Infinity : right.dog;
+        return right.gap - left.gap || dogRight - dogLeft || clock;
       });
     }
     return games.sort((a, b) => finalsLast(a, b) || Math.abs(gameClock(a) - now) - Math.abs(gameClock(b) - now) || gameClock(a) - gameClock(b));
