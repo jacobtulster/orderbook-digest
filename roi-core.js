@@ -180,6 +180,8 @@
         homeAbbr: team(home).abbreviation || '',
         awayLogo: team(away).logo || '',
         homeLogo: team(home).logo || '',
+        awayActive: team(away).isActive,
+        homeActive: team(home).isActive,
         awayScore: num(away),
         homeScore: num(home),
         broadcasts: parseBroadcasts(comp),

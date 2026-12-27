@@ -173,6 +173,8 @@ def parse_espn_events(payload):
             "homeAbbr": team(home).get("abbreviation") or "",
             "awayLogo": team(away).get("logo") or "",
             "homeLogo": team(home).get("logo") or "",
+            "awayActive": team(away).get("isActive"),
+            "homeActive": team(home).get("isActive"),
             "awayScore": score(away),
             "homeScore": score(home),
         })
@@ -235,6 +237,8 @@ def match_live(game, boards):
         "homeLogo": event["awayLogo"] if flipped else event["homeLogo"],
         "awayName": event["home"] if flipped else event["away"],
         "homeName": event["away"] if flipped else event["home"],
+        "awayActive": event["homeActive"] if flipped else event["awayActive"],
+        "homeActive": event["awayActive"] if flipped else event["homeActive"],
     }
     if start_ms:
         live["startMs"] = start_ms

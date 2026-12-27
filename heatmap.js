@@ -1651,6 +1651,8 @@
       homeLogo: hit.flipped ? g.awayLogo : g.homeLogo,
       awayName: hit.flipped ? g.home : g.away,
       homeName: hit.flipped ? g.away : g.home,
+      awayActive: hit.flipped ? g.homeActive : g.awayActive,
+      homeActive: hit.flipped ? g.awayActive : g.homeActive,
       updatedAt: new Date().toISOString(),
       source: 'espn',
     };
@@ -2529,6 +2531,7 @@
   function ratingPairs(side) {
     const rows = [];
     for (const game of visibleGames()) {
+      if (staleFinal(game)) continue;
       if (heat.diamondSport !== 'all' && sportKey(game.sport) !== heat.diamondSport) continue;
       const rating = heat.ratings.get(game.key);
       if (!rating || rating.countSide !== side || rating.heatSide !== side) continue;
@@ -2564,13 +2567,30 @@
     return startText(game, live);
   }
 
+  function gameLive(game) {
+    return heat.scores.get(game.key) || cacheLive(game) || ((heat.maps.get(game.key) || {}).live) || null;
+  }
+
   function gameFinal(game) {
-    const live = ((heat.maps.get(game.key) || {}).live) || heat.scores.get(game.key);
+    const live = gameLive(game);
     return !!(live && live.state === 'post');
+  }
+
+  function collegeGameOk(game) {
+    if (sportKey(game.sport) !== 'NCAAB') return true;
+    const live = gameLive(game);
+    if (!live || live.awayActive == null || live.homeActive == null) return false;
+    return live.awayActive !== false && live.homeActive !== false;
+  }
+
+  function staleFinal(game) {
+    const day = gameDay(game);
+    return !!(day && day < slateDate(Date.now()) && gameFinal(game));
   }
 
   function visibleGames() {
     const games = heat.games.filter((game) => {
+      if (!collegeGameOk(game)) return false;
       if (!soccerSport(game.sport)) return true;
       const map = heat.maps.get(game.key);
       if (!map || map.error) return false;
@@ -2602,7 +2622,7 @@
 
   function tileSports() {
     const order = ['NFL', 'NCAAF', 'NBA', 'WNBA', 'NCAAB', 'NHL', 'MLB', 'SOCCER'];
-    const sports = [...new Set(visibleGames().map((game) => sportKey(game.sport)).filter(Boolean))];
+    const sports = [...new Set(listedGames().map((game) => sportKey(game.sport)).filter(Boolean))];
     return sports.sort((a, b) => {
       const ai = order.indexOf(a);
       const bi = order.indexOf(b);
@@ -2610,8 +2630,12 @@
     });
   }
 
+  function listedGames() {
+    return visibleGames().filter((game) => !staleFinal(game));
+  }
+
   function tileGames() {
-    const games = visibleGames();
+    const games = listedGames();
     if (heat.heatSport === 'all') return games;
     return games.filter((game) => sportKey(game.sport) === heat.heatSport);
   }
@@ -2834,7 +2858,7 @@
   }
 
   function gameDay(game) {
-    const live = heat.scores.get(game.key) || ((heat.maps.get(game.key) || {}).live) || null;
+    const live = gameLive(game);
     const start = live && Number.isFinite(live.startMs) ? live.startMs : game.startMs;
     if (Number.isFinite(start)) return slateDate(start);
     return stampDay(game.key);
@@ -3059,7 +3083,7 @@
       }
     }
     heat.updatedAt = Date.now();
-    const ready = visibleGames().filter((game) => {
+    const ready = listedGames().filter((game) => {
       const map = heat.maps.get(game.key);
       return map && !map.error;
     }).length;
@@ -3106,7 +3130,7 @@
       });
       heat.updatedAt = Date.now();
       const kalshiMode = heat.kalshiLive ? 'Kalshi live' : (heat.snapshot ? `Kalshi snapshot ${new Date(heat.snapshot.updatedAt || heat.updatedAt).toLocaleTimeString()}` : 'Kalshi waiting');
-      heat.status = `Live house map · ${visibleGames().length} games · ${heat.slateNote || 'slate'} · ${kalshiMode} · updated ${new Date(heat.updatedAt).toLocaleTimeString()} · stays open, no reload`;
+      heat.status = `Live house map · ${listedGames().length} games · ${heat.slateNote || 'slate'} · ${kalshiMode} · updated ${new Date(heat.updatedAt).toLocaleTimeString()} · stays open, no reload`;
       render();
     } finally {
       heat.loading = false;
