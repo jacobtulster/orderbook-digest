@@ -166,7 +166,7 @@
   }
 
   function hydrateBooks(game, raws) {
-    return (raws || []).filter((raw) => raw.source !== 'Polymarket' || polyBookFits(game, raw.label)).map((raw) => {
+    return (raws || []).filter((raw) => raw.source !== 'Polymarket' || polyBookFits(game, raw.label, raw.slug)).map((raw) => {
       const listed = raw.kind === 'spread' ? listedSpreadStrike(raw.label) : null;
       const book = emptyBook({
         ...raw,
@@ -367,8 +367,10 @@
 
   const POLY_PREFIX = {
     nfl: 'NFL', cfb: 'NCAAF', nba: 'NBA', cbb: 'NCAAB', nhl: 'NHL', mlb: 'MLB', wnba: 'WNBA',
-    mls: 'SOCCER', epl: 'SOCCER', ucl: 'SOCCER',
+    mls: 'SOCCER', epl: 'SOCCER', ucl: 'SOCCER', efl: 'SOCCER', elc: 'SOCCER', lal: 'SOCCER',
+    laliga: 'SOCCER', sea: 'SOCCER', seriea: 'SOCCER', bun: 'SOCCER', bund: 'SOCCER', fl1: 'SOCCER',
   };
+  const SLUG_PREFIX = { NFL: 'nfl', NCAAF: 'cfb', NBA: 'nba', NCAAB: 'cbb', NHL: 'nhl', MLB: 'mlb', WNBA: 'wnba' };
 
   const NHL_NICK = {
     anaheim: 'ducks', boston: 'bruins', buffalo: 'sabres', calgary: 'flames', carolina: 'hurricanes',
@@ -536,10 +538,24 @@
     return '';
   }
 
-  function polyBookFits(game, label) {
+  function labelHasClubNick(game, label) {
+    const raw = halves(game.matchup);
+    if (!raw) return false;
+    const text = String(label || '');
+    return [raw.away, raw.home].some((name) => {
+      const nick = teamNick(name, game.sport) || clubNick(officialName(name, game.sport));
+      return nick && nick !== nickKey(name) && new RegExp(`\\b${nick.replace(/ /g, '\\s+')}\\b`, 'i').test(text);
+    });
+  }
+
+  function polyBookFits(game, label, slug) {
     const sport = sportKey(game.sport);
-    const found = polySportOf('', label);
+    const found = polySportOf(slug || '', label);
     if (found && found !== sport) return false;
+    const want = SLUG_PREFIX[sport];
+    const head = String(slug || '').toLowerCase().split('-')[0];
+    if (want && slug && head !== want) return false;
+    if (want && !slug && PRO_TEAMS[sport] && !labelHasClubNick(game, label)) return false;
     if (sport === 'NHL' && /\b(cardinals|phillies|cubs|yankees|innings?|aces|lynx|galaxy|courage|bulls)\b/i.test(String(label || ''))) return false;
     if (labelNamesOtherClub(game, label)) return false;
     const dated = String(label || '').match(/(20\d{2}-\d{2}-\d{2})/);
@@ -563,7 +579,11 @@
   function polyEventFits(game, event) {
     const title = event && (event.title || '');
     const slug = event && (event.slug || '');
-    if (!polyBookFits(game, `${slug} ${title}`)) return false;
+    if (!polyBookFits(game, `${slug} ${title}`, slug)) return false;
+    const want = SLUG_PREFIX[sportKey(game.sport)];
+    const head = String(slug || '').toLowerCase().split('-')[0];
+    if (want && head !== want) return false;
+    if (sportKey(game.sport) === 'SOCCER' && POLY_PREFIX[head] && POLY_PREFIX[head] !== 'SOCCER') return false;
     const start = Number.isFinite(game.startMs) ? game.startMs : tickerStartMs(game.key);
     const when = Date.parse((event && (event.startTime || event.eventDate || event.endDate)) || '');
     if (Number.isFinite(start) && Number.isFinite(when) && Math.abs(when - start) > 36 * 3600000) return false;
@@ -1601,13 +1621,18 @@
     if (!C.BOARDS[game.sport]) return cached;
     const names = halves(game.matchup);
     if (!names) return cached;
-    const dates = new Set(C.datesFor(Number.isFinite(game.startMs) ? game.startMs : Date.now()));
+    const listed = Number.isFinite(game.startMs) ? game.startMs : tickerStartMs(game.key);
+    const dates = new Set(C.datesFor(Number.isFinite(listed) ? listed : Date.now()));
     dates.add(C.etDate(Date.now()));
+    if (!Number.isFinite(listed)) {
+      dates.add(C.etDate(Date.now() - 86400000));
+      dates.add(C.etDate(Date.now() + 86400000));
+    }
     const events = [];
     for (const date of dates) events.push(...await loadScoreboard(game.sport, date));
-    const start = Number.isFinite(game.startMs) ? game.startMs : Date.now();
+    const start = Number.isFinite(listed) ? listed : Date.now();
     let hit = C.matchEvent({ ...names, start }, events);
-    if (!hit) {
+    if (!hit && Number.isFinite(listed)) {
       hit = C.matchEvent({ ...names, start: Date.now() }, events);
     }
     if (!hit) return rememberLive(game, cached);
@@ -1649,8 +1674,9 @@
 
   async function findPolyEvents(game, names) {
     const nicks = [teamNick(names.away, game.sport), teamNick(names.home, game.sport)].filter(Boolean);
-    const queries = [`${pretty(names.away)} ${pretty(names.home)}`, polyQuery(names)];
-    if (nicks.length === 2) queries.push(nicks.join(' '));
+    const sport = sportKey(game.sport);
+    const queries = [`${sport} ${pretty(names.away)} ${pretty(names.home)}`, `${pretty(names.away)} ${pretty(names.home)}`, polyQuery(names)];
+    if (nicks.length === 2) queries.push(`${sport} ${nicks.join(' ')}`, nicks.join(' '));
     let events = [];
     for (const q of queries) {
       try {
@@ -1735,12 +1761,12 @@
         if (!market.conditionId) continue;
         if (!(Number(market.volume) > 0)) continue;
         const meta = classifyPoly(market, names);
-        if (meta) markets.push({ market, meta });
+        if (meta && polyBookFits(game, meta.label, ev.slug)) markets.push({ market, meta, slug: ev.slug });
       }
     }
-    await pool(markets, POOL, async ({ market, meta }) => {
+    await pool(markets, POOL, async ({ market, meta, slug }) => {
       const key = `poly:${market.conditionId}`;
-      if (!heat.books.has(key)) heat.books.set(key, emptyBook({ ...meta, ticker: key, conditionId: market.conditionId, source: 'Polymarket', gameKey: game.key }));
+      if (!heat.books.has(key)) heat.books.set(key, emptyBook({ ...meta, ticker: key, conditionId: market.conditionId, source: 'Polymarket', gameKey: game.key, slug }));
       else heat.books.get(key).last = meta.last;
       const book = heat.books.get(key);
       try { await loadPolyTrades(book, game.key); } catch { /* venue can miss a market */ }
@@ -3100,8 +3126,13 @@
     const jobs = [];
     for (const game of heat.games) {
       if (!C.BOARDS[game.sport]) continue;
-      const dates = new Set(C.datesFor(Number.isFinite(game.startMs) ? game.startMs : Date.now()));
+      const listed = Number.isFinite(game.startMs) ? game.startMs : tickerStartMs(game.key);
+      const dates = new Set(C.datesFor(Number.isFinite(listed) ? listed : Date.now()));
       dates.add(C.etDate(Date.now()));
+      if (!Number.isFinite(listed)) {
+        dates.add(C.etDate(Date.now() - 86400000));
+        dates.add(C.etDate(Date.now() + 86400000));
+      }
       for (const date of dates) jobs.push(loadScoreboard(game.sport, date));
     }
     await Promise.all(jobs);

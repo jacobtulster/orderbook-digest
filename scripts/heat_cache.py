@@ -106,12 +106,42 @@ def tokens(name):
     return kept or words
 
 
+ALIASES = (
+    (re.compile(r"\bul monroe\b"), "louisiana monroe"),
+    (re.compile(r"\bnc wilmington\b"), "unc wilmington"),
+    (re.compile(r"\busc upstate\b"), "south carolina upstate"),
+    (re.compile(r"\bfdu\b"), "fairleigh dickinson"),
+    (re.compile(r"^st\b"), "saint"),
+)
+
+
+def alias_name(name):
+    text = re.sub(r"[^a-z0-9]+", " ", str(name or "").lower()).strip()
+    for pattern, repl in ALIASES:
+        text = pattern.sub(repl, text)
+    return text
+
+
 def side_match(a, b):
-    left, right = tokens(a), tokens(b)
+    left, right = tokens(alias_name(a)), tokens(alias_name(b))
     if not left or not right:
         return 0.0
     hit = sum(1 for t in left if any(u == t or u.startswith(t) or t.startswith(u) for u in right))
-    return hit / min(len(left), len(right))
+    base = hit / min(len(left), len(right))
+    if base >= 0.66:
+        return base
+    distinctive = [t for t in left if len(t) >= 5 and t in right]
+    if distinctive and any(t in right for t in left):
+        return 0.8
+    return base
+
+
+def board_side_match(name, event, side):
+    return max(
+        side_match(name, event.get(side) or ""),
+        side_match(name, event.get(f"{side}Short") or ""),
+        side_match(name, event.get(f"{side}Abbr") or ""),
+    )
 
 
 def et_dates():
@@ -174,8 +204,8 @@ def match_live(game, boards):
     sport = "SOCCER" if game.get("sport") in ("SOCCER", "MLS") else game.get("sport")
     best = None
     for event in boards.get(sport) or []:
-        straight = min(side_match(names[0], event["away"]), side_match(names[1], event["home"]))
-        flipped_score = min(side_match(names[0], event["home"]), side_match(names[1], event["away"]))
+        straight = min(board_side_match(names[0], event, "away"), board_side_match(names[1], event, "home"))
+        flipped_score = min(board_side_match(names[0], event, "home"), board_side_match(names[1], event, "away"))
         flipped = flipped_score > straight
         pair = flipped_score if flipped else straight
         if pair < 0.66:
@@ -240,7 +270,7 @@ def apply_live(row, boards, previous=None):
 
 
 PREGAME_KEYS = (
-    "ticker", "source", "kind", "side", "strike", "label", "yesOutcome",
+    "ticker", "source", "kind", "side", "strike", "label", "slug", "yesOutcome",
     "last", "houseYes", "houseNo", "dollars", "contracts", "trades",
 )
 
@@ -264,7 +294,10 @@ def game_started(row):
 
 def attach_pregame(row, previous=None):
     previous = previous or {}
-    kept = previous.get("pregameBooks") or row.get("pregameBooks")
+    kept = [
+        book for book in (previous.get("pregameBooks") or row.get("pregameBooks") or [])
+        if book.get("source") != "Polymarket" or poly_book_fits(row, book.get("label") or "", book.get("slug"))
+    ]
     if game_started(row):
         if kept:
             row["pregameBooks"] = kept
@@ -280,7 +313,8 @@ def attach_pregame(row, previous=None):
 
 POLY_SPORT = {
     "nfl": "NFL", "cfb": "NCAAF", "nba": "NBA", "cbb": "NCAAB", "nhl": "NHL", "mlb": "MLB", "wnba": "WNBA",
-    "mls": "SOCCER", "epl": "SOCCER", "ucl": "SOCCER",
+    "mls": "SOCCER", "epl": "SOCCER", "ucl": "SOCCER", "efl": "SOCCER", "elc": "SOCCER", "lal": "SOCCER",
+    "laliga": "SOCCER", "sea": "SOCCER", "seriea": "SOCCER", "bun": "SOCCER", "bund": "SOCCER", "fl1": "SOCCER",
 }
 
 NHL_NICK = {
@@ -436,12 +470,32 @@ def game_start_ms(game, start_ms=None):
     return datetime(day.year, day.month, day.day, 17, tzinfo=timezone.utc).timestamp() * 1000
 
 
-def poly_book_fits(game, label):
+def label_has_club_nick(game, label):
+    names = halves((game or {}).get("matchup"))
+    if not names:
+        return False
+    sport = (game or {}).get("sport")
+    text = str(label or "")
+    for name in names:
+        official = official_name(name, sport)
+        nick = team_nick(name, sport) or club_nick(official)
+        if nick and nick != nick_key(name) and re.search(r"\b" + re.escape(nick).replace(r"\ ", r"\s+") + r"\b", text, re.I):
+            return True
+    return False
+
+
+def poly_book_fits(game, label, slug=None):
     sport = (game or {}).get("sport") or ""
     if sport == "MLS":
         sport = "SOCCER"
-    found = poly_sport_of("", label)
+    found = poly_sport_of(slug or "", label)
     if found and found != sport:
+        return False
+    want = SLUG_PREFIX.get(sport)
+    head = str(slug or "").lower().split("-")[0]
+    if want and slug and head != want:
+        return False
+    if want and not slug and sport in PRO_NAMES and not label_has_club_nick(game, label):
         return False
     if sport == "NHL" and re.search(r"\b(cardinals|phillies|cubs|yankees|innings?|aces|lynx|galaxy|courage|bulls)\b", str(label or ""), re.I):
         return False
@@ -459,7 +513,16 @@ def poly_book_fits(game, label):
 def poly_event_fits(game, event, start_ms=None):
     title = (event or {}).get("title") or ""
     slug = (event or {}).get("slug") or ""
-    if not poly_book_fits(game, f"{slug} {title}"):
+    if not poly_book_fits(game, f"{slug} {title}", slug):
+        return False
+    sport = (game or {}).get("sport") or ""
+    if sport == "MLS":
+        sport = "SOCCER"
+    want = SLUG_PREFIX.get(sport)
+    head = str(slug or "").lower().split("-")[0]
+    if want and head != want:
+        return False
+    if sport == "SOCCER" and POLY_SPORT.get(head) and POLY_SPORT.get(head) != "SOCCER":
         return False
     start = game_start_ms(game, start_ms)
     when = (event or {}).get("startTime") or (event or {}).get("eventDate") or (event or {}).get("endDate")
@@ -548,6 +611,7 @@ def public_book(book):
         "side": book["side"],
         "strike": book.get("strike"),
         "label": book.get("label"),
+        "slug": book.get("slug"),
         "yesOutcome": book.get("yesOutcome"),
         "last": book.get("last") or 0,
         "houseYes": book["houseYes"],
@@ -801,11 +865,13 @@ def find_poly(matchup, names, start_ms, game=None):
 
 
 def find_poly_uncached(matchup, names, start_ms, game=None):
-    queries = [f"{names[0]} {names[1]}", f"{tokens(names[0])[-1]} {tokens(names[1])[-1]}"]
+    sport = (game or {}).get("sport") or ""
+    queries = [f"{sport} {names[0]} {names[1]}", f"{names[0]} {names[1]}", f"{tokens(names[0])[-1]} {tokens(names[1])[-1]}"]
     if game and game.get("sub"):
         queries.append(str(game["sub"]).split("(")[0])
-    nicks = [team_nick(names[0], (game or {}).get("sport")), team_nick(names[1], (game or {}).get("sport"))]
+    nicks = [team_nick(names[0], sport), team_nick(names[1], sport)]
     if all(nicks):
+        queries.append(f"{sport} {' '.join(nicks)}")
         queries.append(" ".join(nicks))
     start_ms = game_start_ms(game, start_ms)
     found = []
@@ -916,13 +982,13 @@ def poly_books(game):
             if not market.get("conditionId") or float(market.get("volume") or 0) <= 0:
                 continue
             meta = classify_poly(market, poly_names)
-            if not meta or not poly_book_fits(game, meta.get("label") or market.get("question") or ""):
+            if not meta or not poly_book_fits(game, meta.get("label") or market.get("question") or "", event.get("slug")):
                 continue
             if flipped and meta.get("side") in ("home", "away"):
                 meta["side"] = "away" if meta["side"] == "home" else "home"
             key = f"poly:{market['conditionId']}"
             if key not in _books:
-                _books[key] = empty_book({**meta, "ticker": key, "conditionId": market["conditionId"], "source": "Polymarket"})
+                _books[key] = empty_book({**meta, "ticker": key, "conditionId": market["conditionId"], "source": "Polymarket", "slug": event.get("slug")})
             else:
                 _books[key]["last"] = meta.get("last") or _books[key].get("last") or 0
             jobs.append(key)
@@ -996,6 +1062,7 @@ def restore_book(raw):
         "side": raw.get("side"),
         "strike": raw.get("strike"),
         "label": raw.get("label"),
+        "slug": raw.get("slug"),
         "yesOutcome": raw.get("yesOutcome"),
         "last": raw.get("last") or 0,
         "conditionId": raw.get("conditionId"),
@@ -1153,7 +1220,10 @@ def cycle():
         apply_live(row, boards, prev)
         game["startMs"] = row.get("startMs") or game.get("startMs")
         if (row.get("live") or {}).get("state") == "post" and prev.get("books"):
-            row["books"] = prev["books"]
+            row["books"] = [
+                book for book in prev["books"]
+                if book.get("source") != "Polymarket" or poly_book_fits(game, book.get("label") or "", book.get("slug"))
+            ]
             attach_pregame(row, prev)
             done.append(row)
             if refreshing:
