@@ -2171,9 +2171,11 @@
   function capFlatTen(score, map, side, sport) {
     if (score !== 10) return score;
     const gap = leftColumnGap(map, side);
-    const need = sportKey(sport) === 'NHL' ? 80000 : 200000;
-    if (gap != null && gap >= need) return 10;
-    if (gap != null && gap > 0) return 8;
+    const nhl = sportKey(sport) === 'NHL';
+    const ten = nhl ? 80000 : 200000;
+    const eight = nhl ? 40000 : 100000;
+    if (gap != null && gap >= ten) return 10;
+    if (gap != null && gap >= eight) return 8;
     return 6;
   }
 
