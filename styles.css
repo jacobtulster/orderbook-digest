@@ -1371,7 +1371,38 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
 }
 
 .heat-tape b { color: var(--text); }
-.heat-more { margin-top: 2px; }
+.heat-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+.heat-more { margin-top: 0; }
+.heat-rates {
+  margin-left: auto;
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.heat-rate {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.heat-rate small {
+  margin-right: 4px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.heat-rate.dog { color: #ff9f1c; }
+.heat-rate.fav { color: #1fd1ff; }
 
 .heat-full {
   display: grid;

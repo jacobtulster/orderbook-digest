@@ -232,6 +232,45 @@ def apply_live(row, boards, previous=None):
     return row
 
 
+PREGAME_KEYS = (
+    "ticker", "source", "kind", "side", "strike", "label", "yesOutcome",
+    "last", "houseYes", "houseNo", "dollars", "contracts", "trades",
+)
+
+
+def compact_pregame(books):
+    return [{key: book.get(key) for key in PREGAME_KEYS} for book in books or []]
+
+
+def game_started(row):
+    state = ((row or {}).get("live") or {}).get("state")
+    if state in ("in", "post"):
+        return True
+    if state == "pre":
+        return False
+    try:
+        start = float((row or {}).get("startMs") or 0)
+    except (TypeError, ValueError):
+        return False
+    return start > 0 and start <= time.time() * 1000
+
+
+def attach_pregame(row, previous=None):
+    previous = previous or {}
+    kept = previous.get("pregameBooks") or row.get("pregameBooks")
+    if game_started(row):
+        if kept:
+            row["pregameBooks"] = kept
+        elif ((previous.get("live") or {}).get("state") == "pre") and previous.get("books"):
+            row["pregameBooks"] = compact_pregame(previous.get("books"))
+        return row
+    if row.get("books"):
+        row["pregameBooks"] = compact_pregame(row.get("books"))
+    elif kept:
+        row["pregameBooks"] = kept
+    return row
+
+
 def match_title(matchup, title):
     names = halves(matchup)
     parts = re.split(r"\s+vs\.?\s+", str(title or "").split(":")[0], flags=re.I)
@@ -857,7 +896,7 @@ def publish_lives():
     boards = load_scoreboards()
     games = []
     for row in list(_state.get("games") or []):
-        games.append(apply_live(dict(row), boards, row))
+        games.append(attach_pregame(apply_live(dict(row), boards, row), row))
     if games:
         publish(games, bool(_state.get("building")))
         write_live(games, boards)
@@ -900,6 +939,7 @@ def cycle():
         apply_live(row, boards, prev)
         if (row.get("live") or {}).get("state") == "post" and prev.get("books"):
             row["books"] = prev["books"]
+            attach_pregame(row, prev)
             done.append(row)
             if refreshing:
                 merged = []
@@ -927,6 +967,7 @@ def cycle():
             pass
         row["books"] = books
         apply_live(row, boards, prev)
+        attach_pregame(row, prev)
         done.append(row)
         if refreshing:
             merged = []
@@ -945,7 +986,7 @@ def cycle():
         print(f"heat cache {mode} {len(done)}/{len(found)} {game['matchup']} books {len(books)}", flush=True)
     _ready_once = True
     boards = load_scoreboards()
-    done = [apply_live(dict(row), boards, row) for row in done]
+    done = [attach_pregame(apply_live(dict(row), boards, row), row) for row in done]
     publish(done, False)
     write_live(done, boards)
     save_state()

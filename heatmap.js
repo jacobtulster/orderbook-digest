@@ -49,6 +49,9 @@
     heatSport: 'all',
     diamondSport: 'all',
     diamondPick: '',
+    ratings: new Map(),
+    pregameMaps: new Map(),
+    pregameAt: '',
   };
 
   const US_LEAGUES = [
@@ -147,14 +150,8 @@
     }
   }
 
-  function cacheBooks(game) {
-    const snap = heat.bookCache;
-    if (!snap || !Array.isArray(snap.games)) return [];
-    const row = snap.games.find((g) => g.key === game.key)
-      || snap.games.find((g) => sameMatch(game, g));
-    if (!row) return [];
-    if (Number.isFinite(row.startMs) && !Number.isFinite(game.startMs)) game.startMs = row.startMs;
-    return (row.books || []).map((raw) => {
+  function hydrateBooks(game, raws) {
+    return (raws || []).map((raw) => {
       const book = emptyBook({
         ...raw,
         ticker: raw.ticker || `cache:${raw.label}`,
@@ -170,6 +167,16 @@
       book.primed = true;
       return book;
     });
+  }
+
+  function cacheBooks(game) {
+    const snap = heat.bookCache;
+    if (!snap || !Array.isArray(snap.games)) return [];
+    const row = snap.games.find((g) => g.key === game.key)
+      || snap.games.find((g) => sameMatch(game, g));
+    if (!row) return [];
+    if (Number.isFinite(row.startMs) && !Number.isFinite(game.startMs)) game.startMs = row.startMs;
+    return hydrateBooks(game, row.books);
   }
 
   async function loadLiveCache() {
@@ -808,6 +815,32 @@
     return `${row.label}, ${col.label}`;
   }
 
+  function squarePick(squares) {
+    const spots = [];
+    squares.forEach((line, i) => line.forEach((square, j) => {
+      if (!square || square.pl == null || !(square.p > 0) || !square.score) return;
+      spots.push({ i, j, square });
+    }));
+    if (!spots.length) return { best: null, worst: null, bestAt: null, worstAt: null };
+    let best = spots[0];
+    let worst = spots[0];
+    for (const spot of spots) {
+      if (spot.square.pl > best.square.pl || (spot.square.pl === best.square.pl && spot.square.p > best.square.p)) best = spot;
+      if (spot.square.pl < worst.square.pl || (spot.square.pl === worst.square.pl && spot.square.p > worst.square.p)) worst = spot;
+    }
+    const pack = (spot) => ({ ...spot.square.score, pl: spot.square.pl, p: spot.square.p });
+    return { best: pack(best), worst: pack(worst), bestAt: best, worstAt: worst };
+  }
+
+  function markSquare(cells, pick) {
+    if (!pick.bestAt || !pick.worstAt) return;
+    const same = pick.bestAt.i === pick.worstAt.i && pick.bestAt.j === pick.worstAt.j;
+    const bestCell = cells[pick.bestAt.i] && cells[pick.bestAt.i][pick.bestAt.j];
+    const worstCell = cells[pick.worstAt.i] && cells[pick.worstAt.i][pick.worstAt.j];
+    if (bestCell && bestCell.open) bestCell.badge = same ? "BOOK'S BEST · BOOK'S WORST" : "BOOK'S BEST";
+    if (!same && worstCell && worstCell.open) worstCell.badge = "BOOK'S WORST";
+  }
+
   function axisScore(marginHome, total) {
     let points = Math.max(total, Math.abs(marginHome));
     if ((points + marginHome) % 2 !== 0) points += 1;
@@ -1014,26 +1047,24 @@
       });
     }
     const overview = nflOverview(nflMatrix(rows, cols, spreadAt, line), spreadAt, line);
-    const rankSrc = source.filter((score) => score.p > 0);
-    const ranked = rankSrc.slice().sort((a, b) => b.pl - a.pl || b.p - a.p);
-    const best = ranked[0] || null;
-    const worst = ranked[ranked.length - 1] || null;
+    const settled = !!(live && live.state === 'post');
     const cells = overview.rows.map((row) => overview.cols.map((col) => {
       const hit = source.filter((score) => bandHas(row, score.marginHome) && bandHas(col, score.total));
       if (!hit.length) return { pl: null, p: 0, n: 0, open: false, badge: '' };
-      const chance = row.chance * col.chance;
-      let pl = row.result + col.result;
-      let badge = '';
-      let shown = chance;
-      const isBest = !!(best && bandHas(row, best.marginHome) && bandHas(col, best.total));
-      const isWorst = !!(worst && bandHas(row, worst.marginHome) && bandHas(col, worst.total));
-      if (isBest && isWorst) {
-        badge = "BOOK'S BEST · BOOK'S WORST";
-        if (best.away === worst.away && best.home === worst.home) { pl = best.pl; shown = best.p; }
-      } else if (isBest) { pl = best.pl; badge = "BOOK'S BEST"; shown = best.p; }
-      else if (isWorst) { pl = worst.pl; badge = "BOOK'S WORST"; shown = worst.p; }
-      return { pl, p: shown, n: hit.length, open: true, badge };
+      return { pl: row.result + col.result, p: row.chance * col.chance, n: hit.length, open: true, badge: '' };
     }));
+    const rankScores = settled ? board : source;
+    const rankSquares = overview.rows.map((row) => overview.cols.map((col) => {
+      const hit = rankScores.filter((score) => bandHas(row, score.marginHome) && bandHas(col, score.total));
+      const chance = settled
+        ? (hit.length ? 1 : 0)
+        : row.chance * col.chance;
+      return { pl: hit.length ? row.result + col.result : null, p: chance, score: hit[0] || null };
+    }));
+    const picked = squarePick(rankSquares);
+    const best = picked.best;
+    const worst = picked.worst;
+    markSquare(cells, picked);
     const weight = source.reduce((n, score) => n + score.pl * score.p, 0);
     const pos = source.filter((score) => score.pl > 0).reduce((n, score) => n + score.p, 0);
     const peak = Math.max(...cells.flat().map((cell) => Math.abs(cell.pl || 0)), 0);
@@ -1043,11 +1074,11 @@
       cells,
       scores: board.map((score) => {
         const liveHit = liveByKey.get(`${score.away}-${score.home}`);
-        return { ...score, p: liveHit ? liveHit.p : 0, open: !!liveHit };
+        return { ...score, pre: score.p, p: liveHit ? liveHit.p : 0, open: !!liveHit };
       }),
       best, worst,
-      bestBand: best ? rankSrc.filter((score) => Math.abs(score.pl - best.pl) < 1) : [],
-      worstBand: worst ? rankSrc.filter((score) => Math.abs(score.pl - worst.pl) < 1) : [],
+      bestBand: best ? [best] : [],
+      worstBand: worst ? [worst] : [],
       weighted: weight, pos,
       rowChance: overview.rows.map((row) => row.chance),
       colChance: overview.cols.map((col) => col.chance),
@@ -1118,39 +1149,26 @@
     };
     const onGrid = (score) => rows.some((row) => row.test(score)) && cols.some((col) => col.test(score));
     const pool = (scored.length ? scored : board).filter(onGrid);
-    const livePool = pool.filter((score) => score.p > 0);
-    const rankSrc = livePool.length ? livePool : pool;
-    const ranked = rankSrc.slice().sort((a, b) => b.pl - a.pl || b.p - a.p);
-    const best = ranked[0] || null;
-    const worst = ranked[ranked.length - 1] || null;
-    const sameScore = (score, hit) => score && hit.away === score.away && hit.home === score.home;
+    const settled = !!(live && live.state === 'post');
     const cells = rows.map((row) => cols.map((col) => {
       const hitLive = scored.filter((s) => row.test(s) && col.test(s));
       const hitAll = board.filter((s) => row.test(s) && col.test(s));
-      let p = hitLive.reduce((n, s) => n + s.p, 0);
-      let pl = hitLive.length ? cellPl(hitLive) : null;
-      let badge = '';
-      const isBest = pl != null && best && hitLive.some((score) => sameScore(best, score));
-      const isWorst = pl != null && worst && hitLive.some((score) => sameScore(worst, score));
-      if (isBest && isWorst) {
-        badge = "BOOK'S BEST · BOOK'S WORST";
-        if (sameScore(best, worst)) {
-          pl = best.pl;
-          p = best.p;
-        }
-      } else if (isBest) {
-        pl = best.pl;
-        p = best.p;
-        badge = "BOOK'S BEST";
-      } else if (isWorst) {
-        pl = worst.pl;
-        p = worst.p;
-        badge = "BOOK'S WORST";
-      }
-      return { pl, p, n: hitAll.length, open: hitLive.length > 0, badge };
+      const p = hitLive.reduce((n, s) => n + s.p, 0);
+      const pl = hitLive.length ? cellPl(hitLive) : null;
+      return { pl, p, n: hitAll.length, open: hitLive.length > 0, badge: '' };
     }));
-    const bestBand = best ? rankSrc.filter((s) => Math.abs(s.pl - best.pl) < 1) : [];
-    const worstBand = worst ? rankSrc.filter((s) => Math.abs(s.pl - worst.pl) < 1) : [];
+    const rankScores = settled ? board : (scored.length ? scored : board);
+    const rankSquares = rows.map((row) => cols.map((col) => {
+      const hit = rankScores.filter((score) => row.test(score) && col.test(score));
+      const chance = settled ? (hit.length ? 1 : 0) : hit.reduce((n, score) => n + (score.p || 0), 0);
+      return { pl: hit.length ? cellPl(hit) : null, p: chance, score: hit[0] || null };
+    }));
+    const picked = squarePick(rankSquares);
+    const best = picked.best;
+    const worst = picked.worst;
+    markSquare(cells, picked);
+    const bestBand = best ? [best] : [];
+    const worstBand = worst ? [worst] : [];
     const weight = scored.reduce((n, s) => n + s.pl * s.p, 0);
     const pos = scored.filter((s) => s.pl > 0).reduce((n, s) => n + s.p, 0);
     const rowChance = rows.map((row) => scored.filter(row.test).reduce((n, s) => n + s.p, 0));
@@ -1159,7 +1177,7 @@
     return {
       names, fav, line, spreadBook, totalBook, rows, cols, cells, scores: board.map((s) => {
         const liveHit = scored.find((row) => row.away === s.away && row.home === s.home);
-        return { ...s, p: liveHit ? liveHit.p : 0, open: !!liveHit };
+        return { ...s, pre: s.p, p: liveHit ? liveHit.p : 0, open: !!liveHit };
       }), best, worst, bestBand, worstBand,
       weighted: weight, pos, rowChance, colChance, peak,
       dollars: books.reduce((n, b) => n + b.dollars, 0),
@@ -1709,7 +1727,10 @@
       </div>
       ${countsHtml(game)}
       ${tapeHtml(game)}
-      <button type="button" class="more heat-more">${open ? 'Hide scores' : 'Every score'}</button>
+      <div class="heat-foot">
+        <button type="button" class="more heat-more">${open ? 'Hide scores' : 'Every score'}</button>
+        ${ratingHtml(game)}
+      </div>
       ${matrix}
     </article>`;
   }
@@ -1958,8 +1979,7 @@
     return null;
   }
 
-  function sideRank(game) {
-    const map = heat.maps.get(game.key);
+  function sideRank(game, map = heat.maps.get(game.key)) {
     if (!map || map.error || !map.fav || !Array.isArray(map.scores)) return null;
     const favHome = map.fav.side === 'home';
     const margin = (score) => (favHome ? score.marginHome : -score.marginHome);
@@ -1985,6 +2005,146 @@
     const beyond = favBands[favBands.length - 1];
     const gap = close.pl == null || beyond.pl == null ? null : close.pl - beyond.pl;
     return { gap, dog };
+  }
+
+  function boardRank(map) {
+    if (!map || map.error || !map.fav || !Array.isArray(map.scores)) return null;
+    const scores = map.scores.map((score) => ({ ...score, p: Number.isFinite(score.pre) ? score.pre : score.p, open: true }));
+    return sideRank({ key: map.key }, { ...map, scores });
+  }
+
+  function countFor(board, name, pre) {
+    if (!board || !name) return 0;
+    let best = null;
+    let hit = 0;
+    for (const side of board.sides) {
+      const score = Math.max(C.sideMatch(side.name, name), C.sideMatch(name, side.name));
+      if (score > hit) {
+        hit = score;
+        best = side;
+      }
+    }
+    if (!(hit >= 0.5) || !best) return 0;
+    return pre ? best.preCount : best.count;
+  }
+
+  function gameStarted(game) {
+    const live = cacheLive(game) || heat.scores.get(game.key) || ((heat.maps.get(game.key) || {}).live) || null;
+    if (live && (live.state === 'in' || live.state === 'post')) return true;
+    if (live && live.state === 'pre') return false;
+    return Number.isFinite(game.startMs) && Date.now() >= game.startMs;
+  }
+
+  function ratingBooks(game) {
+    const row = cacheRow(game);
+    if (row && Array.isArray(row.pregameBooks) && row.pregameBooks.length) {
+      return hydrateBooks(game, row.pregameBooks);
+    }
+    if (!gameStarted(game)) return heat.gameBooks.get(game.key) || [];
+    const live = cacheLive(game) || heat.scores.get(game.key) || ((heat.maps.get(game.key) || {}).live) || null;
+    if (live && live.state === 'post') return heat.gameBooks.get(game.key) || [];
+    return [];
+  }
+
+  function pregameMap(game) {
+    const stamp = (heat.bookCache && heat.bookCache.updatedAt) || '';
+    if (heat.pregameAt !== stamp) {
+      heat.pregameMaps = new Map();
+      heat.pregameAt = stamp;
+    }
+    if (heat.pregameMaps.has(game.key)) return heat.pregameMaps.get(game.key);
+    const books = ratingBooks(game);
+    if (!books.length) {
+      heat.pregameMaps.set(game.key, null);
+      return null;
+    }
+    try {
+      const map = buildMap(game, books, null);
+      heat.pregameMaps.set(game.key, map);
+      return map;
+    } catch {
+      heat.pregameMaps.set(game.key, null);
+      return null;
+    }
+  }
+
+  function pickSide(dogScore, favScore) {
+    return dogScore > favScore ? 'DOG' : 'FAV';
+  }
+
+  function outOfTen(score) {
+    return Math.max(0, Math.min(10, Math.round((Number(score) || 0) * 10)));
+  }
+
+  function unit(value, min, max, invert) {
+    if (!Number.isFinite(value)) return 0;
+    if (!(max > min)) return 0.5;
+    const scaled = (value - min) / (max - min);
+    return invert ? 1 - scaled : scaled;
+  }
+
+  function rateGames(games) {
+    const rows = games.map((game) => {
+      const map = pregameMap(game);
+      const rank = boardRank(map);
+      const board = boardCounts(game);
+      const pre = !!(board && (board.locked || gameStarted(game)));
+      const dogCount = map && map.fav ? countFor(board, map.fav.dog, pre) : 0;
+      const favCount = map && map.fav ? countFor(board, map.fav.name, pre) : 0;
+      const total = dogCount + favCount;
+      return {
+        key: game.key,
+        gap: rank && rank.gap,
+        dog: rank && rank.dog,
+        dogCount,
+        favCount,
+        dogDisp: total ? Math.max(0, (dogCount - favCount) / total) : 0,
+        favDisp: total ? Math.max(0, (favCount - dogCount) / total) : 0,
+        counted: total > 0,
+      };
+    });
+    const ranked = rows.filter((row) => Number.isFinite(row.dog));
+    const gaps = ranked.map((row) => row.gap).filter((n) => Number.isFinite(n));
+    const dogs = ranked.map((row) => row.dog);
+    const gapMin = gaps.length ? Math.min(...gaps) : 0;
+    const gapMax = gaps.length ? Math.max(...gaps) : 0;
+    const dogMin = dogs.length ? Math.min(...dogs) : 0;
+    const dogMax = dogs.length ? Math.max(...dogs) : 0;
+    const ratings = new Map();
+    for (const row of rows) {
+      const heatReady = Number.isFinite(row.dog);
+      const dogResult = heatReady ? (unit(row.gap, gapMin, gapMax, false) + unit(row.dog, dogMin, dogMax, false)) / 2 : 0;
+      const favResult = heatReady ? unit(row.dog, dogMin, dogMax, true) : 0;
+      const heatSide = heatReady ? pickSide(dogResult, favResult) : '';
+      const heatScore = heatSide === 'DOG' ? dogResult : favResult;
+      const countSide = row.counted ? pickSide(row.dogDisp, row.favDisp) : '';
+      const countScore = countSide === 'DOG' ? row.dogDisp : row.favDisp;
+      if (!heatReady && !row.counted) continue;
+      ratings.set(row.key, {
+        heatSide,
+        heatScore: heatReady ? outOfTen(heatScore) : null,
+        countSide,
+        countScore: row.counted ? outOfTen(countScore) : null,
+        dog: heatReady ? (dogResult + row.dogDisp) / 2 : row.dogDisp,
+        fav: heatReady ? (favResult + row.favDisp) / 2 : row.favDisp,
+      });
+    }
+    heat.ratings = ratings;
+  }
+
+  function ratingChip(kind, side, score) {
+    if (!side || score == null) return '';
+    return `<span class="heat-rate ${side === 'DOG' ? 'dog' : 'fav'}"><small>${kind}</small>${side} ${score}/10</span>`;
+  }
+
+  function ratingHtml(game) {
+    const rating = heat.ratings.get(game.key);
+    if (!rating) return '';
+    const chips = [
+      ratingChip('Count', rating.countSide, rating.countScore),
+      ratingChip('Heat map', rating.heatSide, rating.heatScore),
+    ].filter(Boolean).join('');
+    return chips ? `<span class="heat-rates">${chips}</span>` : '';
   }
 
   function gameFinal(game) {
@@ -2371,6 +2531,12 @@
     if (!grid) return;
     if (note) note.textContent = heat.status;
     renderDiamond();
+    rateGames(heat.games.filter((game) => {
+      if (!soccerSport(game.sport)) return true;
+      const map = heat.maps.get(game.key);
+      if (!map || map.error) return false;
+      return peakSquare(map) >= SOCCER_SQUARE;
+    }));
     renderHeatSports();
     const games = tileGames();
     if (!games.length) {
