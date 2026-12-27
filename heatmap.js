@@ -2425,6 +2425,12 @@
     return dogScore > favScore ? 'DOG' : 'FAV';
   }
 
+  function pingLead(lead, trail) {
+    if (!(lead > trail)) return 0;
+    if (trail <= 0 || lead >= trail * 2) return 1;
+    return 0.7;
+  }
+
   function outOfTen(score) {
     return Math.max(0, Math.min(10, Math.round((Number(score) || 0) * 10)));
   }
@@ -2494,8 +2500,8 @@
       const dogCount = paired.dog;
       const favCount = paired.fav;
       const total = dogCount + favCount;
-      const dogDisp = total ? Math.max(0, (dogCount - favCount) / total) : 0;
-      const favDisp = total ? Math.max(0, (favCount - dogCount) / total) : 0;
+      const dogDisp = pingLead(dogCount, favCount);
+      const favDisp = pingLead(favCount, dogCount);
       const counted = total > 0;
       const heatScorePair = rank && Number.isFinite(rank.dog) ? heatScores(rank) : null;
       const heatReady = !!(heatScorePair && (heatScorePair.dogScore > 0 || heatScorePair.favScore > 0));
