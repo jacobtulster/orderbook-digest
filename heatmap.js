@@ -2555,24 +2555,58 @@
     return nick.length <= 2 ? label : nick;
   }
 
+  function pickMarket(game) {
+    return moneylineSport(game.sport) ? 'ML' : 'SPREAD';
+  }
+
+  function mlEdge(game) {
+    if (moneylineSport(game.sport)) return null;
+    const map = pregameMap(game);
+    const fav = map && map.fav;
+    if (!fav || !fav.name || !fav.dog || !Array.isArray(map.scores)) return null;
+    const line = Number.isFinite(fav.line) ? Math.abs(fav.line) : null;
+    if (!Number.isFinite(line) || line > 3) return null;
+    const favHome = fav.side === 'home';
+    const margin = (score) => (favHome ? score.marginHome : -score.marginHome);
+    const scores = map.scores.map((score) => ({ ...score, p: Number.isFinite(score.pre) ? score.pre : score.p, open: true }));
+    const favPl = bucketPl(scores, (score) => margin(score) > 0);
+    const dogPl = bucketPl(scores, (score) => margin(score) < 0);
+    if (!Number.isFinite(favPl) || !Number.isFinite(dogPl)) return null;
+    const gap = favPl - dogPl;
+    if (gap < 400000) return null;
+    return { side: 'FAV', name: fav.name, gap };
+  }
+
   function ratingPairs(side) {
     const rows = [];
     for (const game of visibleGames()) {
       if (staleFinal(game)) continue;
       if (heat.diamondSport !== 'all' && sportKey(game.sport) !== heat.diamondSport) continue;
       const rating = heat.ratings.get(game.key);
-      if (!rating || rating.countSide !== side || rating.heatSide !== side) continue;
-      if (rating.countScore == null || rating.heatScore == null) continue;
-      if (rating.countScore < 7 || rating.heatScore < 7) continue;
       const map = pregameMap(game);
       const fav = map && map.fav;
       if (!fav || !fav.name || !fav.dog) continue;
+      const market = pickMarket(game);
+      if (rating && rating.countSide === side && rating.heatSide === side && rating.countScore != null && rating.heatScore != null && rating.countScore >= 7 && rating.heatScore >= 7) {
+        rows.push({
+          name: `${sideNick(side === 'DOG' ? fav.dog : fav.name, game.sport)} ${market}`,
+          when: rateWhen(game),
+          countScore: rating.countScore,
+          heatScore: rating.heatScore,
+          rank: Math.min(rating.countScore, rating.heatScore) * 20 + rating.countScore + rating.heatScore,
+        });
+      }
+      const edge = mlEdge(game);
+      if (!edge || edge.side !== side) continue;
+      if (!rating || rating.countSide !== side || rating.countScore == null || rating.countScore < 7) continue;
+      const label = `${sideNick(edge.name, game.sport)} ML`;
+      if (rows.some((row) => row.name === label)) continue;
       rows.push({
-        name: sideNick(side === 'DOG' ? fav.dog : fav.name, game.sport),
+        name: label,
         when: rateWhen(game),
         countScore: rating.countScore,
         heatScore: rating.heatScore,
-        rank: Math.min(rating.countScore, rating.heatScore) * 20 + rating.countScore + rating.heatScore,
+        rank: 200 + rating.countScore + (rating.heatScore || 0) + edge.gap / 100000,
       });
     }
     return rows.sort((a, b) => b.rank - a.rank || a.name.localeCompare(b.name));
@@ -2582,7 +2616,7 @@
     const rows = ratingPairs(side);
     if (!rows.length) return '';
     const label = side === 'DOG' ? 'Pings and heat map both dog' : 'Pings and heat map both favorite';
-    return `<ul class="diamond-rates ${side === 'DOG' ? 'dog' : 'fav'}" aria-label="${label}">${rows.map((row) => `<li>${row.when ? `<em class="${row.when === 'LIVE' ? 'live' : row.when === 'FINAL' ? 'final' : ''}">${esc(row.when)}</em> ` : ''}<b>${esc(row.name)}</b> <span>${side} ${row.countScore}/10</span> <span>${side} ${row.heatScore}/10</span></li>`).join('')}</ul>`;
+    return `<ul class="diamond-rates ${side === 'DOG' ? 'dog' : 'fav'}" aria-label="${label}">${rows.map((row) => `<li>${row.when ? `<em class="${row.when === 'LIVE' ? 'live' : row.when === 'FINAL' ? 'final' : ''}">${esc(row.when)}</em> ` : ''}<b>${esc(row.name)}</b>${row.countScore == null ? '' : ` <span>${side} ${row.countScore}/10</span>`}${row.heatScore == null ? '' : ` <span>${side} ${row.heatScore}/10</span>`}</li>`).join('')}</ul>`;
   }
 
   function rateWhen(game) {
