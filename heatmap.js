@@ -2030,7 +2030,11 @@
   function boardRank(map) {
     if (!map || map.error || !map.fav || !Array.isArray(map.scores)) return null;
     const scores = map.scores.map((score) => ({ ...score, p: Number.isFinite(score.pre) ? score.pre : score.p, open: true }));
-    return sideRank({ key: map.key }, { ...map, scores });
+    const rank = sideRank({ key: map.key }, { ...map, scores });
+    if (!rank) return null;
+    const favHome = map.fav.side === 'home';
+    const margin = (score) => (favHome ? score.marginHome : -score.marginHome);
+    return { ...rank, fav: bucketPl(scores, (score) => margin(score) > 0) };
   }
 
   function countFor(board, name, pre) {
@@ -2096,15 +2100,19 @@
     return Math.max(0, Math.min(10, Math.round((Number(score) || 0) * 10)));
   }
 
-  function unit(value, min, max, invert) {
-    if (!Number.isFinite(value)) return 0;
-    if (!(max > min)) return 0.5;
-    const scaled = (value - min) / (max - min);
-    return invert ? 1 - scaled : scaled;
+  function heatScores(rank) {
+    if (!rank || !Number.isFinite(rank.dog)) return null;
+    const dog = rank.dog;
+    const fav = Number.isFinite(rank.fav) ? rank.fav : 0;
+    const span = Math.abs(dog) + Math.abs(fav);
+    if (!(span > 0) || dog === fav) return { dogScore: 0, favScore: 0 };
+    if (dog > fav) return { dogScore: (dog - fav) / span, favScore: 0 };
+    return { dogScore: 0, favScore: (fav - dog) / span };
   }
 
   function rateGames(games) {
-    const rows = games.map((game) => {
+    const ratings = new Map();
+    for (const game of games) {
       const map = pregameMap(game);
       const rank = boardRank(map);
       const board = boardCounts(game);
@@ -2112,41 +2120,23 @@
       const dogCount = map && map.fav ? countFor(board, map.fav.dog, pre) : 0;
       const favCount = map && map.fav ? countFor(board, map.fav.name, pre) : 0;
       const total = dogCount + favCount;
-      return {
-        key: game.key,
-        gap: rank && rank.gap,
-        dog: rank && rank.dog,
-        dogCount,
-        favCount,
-        dogDisp: total ? Math.max(0, (dogCount - favCount) / total) : 0,
-        favDisp: total ? Math.max(0, (favCount - dogCount) / total) : 0,
-        counted: total > 0,
-      };
-    });
-    const ranked = rows.filter((row) => Number.isFinite(row.dog));
-    const gaps = ranked.map((row) => row.gap).filter((n) => Number.isFinite(n));
-    const dogs = ranked.map((row) => row.dog);
-    const gapMin = gaps.length ? Math.min(...gaps) : 0;
-    const gapMax = gaps.length ? Math.max(...gaps) : 0;
-    const dogMin = dogs.length ? Math.min(...dogs) : 0;
-    const dogMax = dogs.length ? Math.max(...dogs) : 0;
-    const ratings = new Map();
-    for (const row of rows) {
-      const heatReady = Number.isFinite(row.dog);
-      const dogResult = heatReady ? (unit(row.gap, gapMin, gapMax, false) + unit(row.dog, dogMin, dogMax, false)) / 2 : 0;
-      const favResult = heatReady ? unit(row.dog, dogMin, dogMax, true) : 0;
-      const heatSide = heatReady ? pickSide(dogResult, favResult) : '';
-      const heatScore = heatSide === 'DOG' ? dogResult : favResult;
-      const countSide = row.counted ? pickSide(row.dogDisp, row.favDisp) : '';
-      const countScore = countSide === 'DOG' ? row.dogDisp : row.favDisp;
-      if (!heatReady && !row.counted) continue;
-      ratings.set(row.key, {
+      const dogDisp = total ? Math.max(0, (dogCount - favCount) / total) : 0;
+      const favDisp = total ? Math.max(0, (favCount - dogCount) / total) : 0;
+      const counted = total > 0;
+      const heatScorePair = rank && Number.isFinite(rank.dog) ? heatScores(rank) : null;
+      const heatReady = !!(heatScorePair && (heatScorePair.dogScore > 0 || heatScorePair.favScore > 0));
+      const heatSide = heatReady ? pickSide(heatScorePair.dogScore, heatScorePair.favScore) : '';
+      const heatScore = heatSide === 'DOG' ? heatScorePair.dogScore : heatScorePair.favScore;
+      const countSide = counted ? pickSide(dogDisp, favDisp) : '';
+      const countScore = countSide === 'DOG' ? dogDisp : favDisp;
+      if (!heatReady && !counted) continue;
+      ratings.set(game.key, {
         heatSide,
         heatScore: heatReady ? outOfTen(heatScore) : null,
         countSide,
-        countScore: row.counted ? outOfTen(countScore) : null,
-        dog: heatReady ? (dogResult + row.dogDisp) / 2 : row.dogDisp,
-        fav: heatReady ? (favResult + row.favDisp) / 2 : row.favDisp,
+        countScore: counted ? outOfTen(countScore) : null,
+        dog: heatReady ? (heatScorePair.dogScore + dogDisp) / 2 : dogDisp,
+        fav: heatReady ? (heatScorePair.favScore + favDisp) / 2 : favDisp,
       });
     }
     heat.ratings = ratings;
