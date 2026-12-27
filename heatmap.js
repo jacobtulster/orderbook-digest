@@ -1663,17 +1663,37 @@
     return `<div class="side${lead ? ' lead' : ''}"><div class="name">${esc(side.name)}</div><div class="count">${side.count}</div><div class="meta">${esc(bits.join(' · ') || 'No market split')}${side.lastTake ? ` · last ${esc(side.lastTake)}` : ''}</div></div>`;
   }
 
+  function zeroBoard(game) {
+    const map = heat.maps.get(game.key);
+    const names = (map && map.names) || halves(game.matchup) || {};
+    const sides = [names.away, names.home].filter(Boolean).map((name) => ({
+      name: pretty(name),
+      count: 0,
+      moneyline: 0,
+      spread: 0,
+      other: 0,
+      preCount: 0,
+      lastTake: '',
+    }));
+    if (sides.length < 2) return null;
+    const startMs = Number.isFinite(game.startMs) ? game.startMs : null;
+    const cutoff = startMs == null ? null : startMs - 60 * 60000;
+    return { sides, total: 0, cutoff, locked: cutoff != null && Date.now() >= cutoff, first: null };
+  }
+
   function countsHtml(game) {
-    const board = boardCounts(game);
+    const board = boardCounts(game) || zeroBoard(game);
     if (!board) return '';
     const left = board.sides[0];
     const right = board.sides[1];
     const tied = left && right && left.count === right.count;
     const leftPct = board.total ? Math.round((left.count / board.total) * 100) : 0;
     const rightPct = board.total && right ? Math.round((right.count / board.total) * 100) : 0;
-    const lean = tied
-      ? `Split evenly at <strong>${left.count}</strong> each`
-      : `Leaning <strong>take ${esc(left.name)}</strong> · ${left.count} of ${board.total}`;
+    const lean = !board.total
+      ? 'No takes yet'
+      : tied
+        ? `Split evenly at <strong>${left.count}</strong> each`
+        : `Leaning <strong>take ${esc(left.name)}</strong> · ${left.count} of ${board.total}`;
     const pre = board.cutoff == null ? '' : `<div class="sides pre-sides">${countSide(left, left && left.preCount > (right ? right.preCount : 0), true, board.locked)}${countSide(right, right && left && right.preCount > left.preCount, true, board.locked)}</div>`;
     return `<div class="heat-counts"><div class="sides">${countSide(left, !tied, false, board.locked)}${countSide(right, false, false, board.locked)}</div>${pre}<div class="bar" aria-hidden="true"><span class="a" style="width:${leftPct}%"></span><span class="b" style="width:${rightPct}%"></span></div><p class="lean">${lean}</p></div>`;
   }
@@ -2141,7 +2161,7 @@
     const rating = heat.ratings.get(game.key);
     if (!rating) return '';
     const chips = [
-      ratingChip('Count', rating.countSide, rating.countScore),
+      ratingChip('Pings', rating.countSide, rating.countScore),
       ratingChip('Heat map', rating.heatSide, rating.heatScore),
     ].filter(Boolean).join('');
     return chips ? `<span class="heat-rates">${chips}</span>` : '';
