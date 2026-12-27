@@ -2428,8 +2428,55 @@
     return points;
   }
 
+  function stampDay(ticker) {
+    const hit = String(ticker || '').match(/-(\d{2})([A-Z]{3})(\d{2})/);
+    const months = { JAN: '01', FEB: '02', MAR: '03', APR: '04', MAY: '05', JUN: '06', JUL: '07', AUG: '08', SEP: '09', OCT: '10', NOV: '11', DEC: '12' };
+    const month = hit && months[hit[2]];
+    return month ? `20${hit[1]}-${month}-${hit[3]}` : '';
+  }
+
+  function gameDay(game) {
+    const live = heat.scores.get(game.key) || ((heat.maps.get(game.key) || {}).live) || null;
+    const start = live && Number.isFinite(live.startMs) ? live.startMs : game.startMs;
+    if (Number.isFinite(start)) return slateDate(start);
+    return stampDay(game.key);
+  }
+
+  function finishMs(game) {
+    const live = heat.scores.get(game.key) || ((heat.maps.get(game.key) || {}).live) || null;
+    const start = live && Number.isFinite(live.startMs) ? live.startMs : game.startMs;
+    if (!Number.isFinite(start)) return null;
+    const sport = sportKey(game.sport);
+    const hours = sport === 'NFL' || sport === 'NCAAF' ? 4 : sport === 'SOCCER' ? 2.5 : 3;
+    return start + hours * 3600000;
+  }
+
+  function slateGames(day) {
+    return visibleGames().filter((game) => {
+      if (gameDay(game) !== day) return false;
+      const map = heat.maps.get(game.key);
+      return map && !map.error;
+    });
+  }
+
+  function diamondDay() {
+    const today = slateDate(Date.now());
+    const yesterday = slateDate(Date.now() - 24 * 3600000);
+    const games = slateGames(yesterday);
+    if (!games.length) return today;
+    if (games.some((game) => !gameFinal(game))) return yesterday;
+    const finishes = games.map(finishMs).filter(Number.isFinite);
+    const doneAt = finishes.length ? Math.max(...finishes) : Date.now();
+    return Date.now() < doneAt + 2 * 3600000 ? yesterday : today;
+  }
+
+  function diamondSlateGames() {
+    const day = diamondDay();
+    return visibleGames().filter((game) => gameDay(game) === day);
+  }
+
   function diamondRows() {
-    return visibleGames()
+    return diamondSlateGames()
       .map(settledBooks)
       .filter((row) => row && row.handle > 0)
       .sort((a, b) => Math.abs(b.result) - Math.abs(a.result));
@@ -2439,7 +2486,7 @@
     const allRows = diamondRows();
     const rows = allRows.filter((row) => heat.diamondSport === 'all' || row.sport === heat.diamondSport);
     const result = rows.reduce((n, row) => n + row.result, 0);
-    const worstLeft = visibleGames()
+    const worstLeft = diamondSlateGames()
       .filter((game) => heat.diamondSport === 'all' || sportKey(game.sport) === heat.diamondSport)
       .map(worstRemaining)
       .filter(Boolean)
