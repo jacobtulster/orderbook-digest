@@ -151,7 +151,7 @@
     const snap = heat.bookCache;
     if (!snap || !Array.isArray(snap.games)) return [];
     const row = snap.games.find((g) => g.key === game.key)
-      || snap.games.find((g) => sameMatch(game, g) || matchTitle(game, String(g.matchup || '').replace(/\s+VS\s+/i, ' vs ')));
+      || snap.games.find((g) => sameMatch(game, g));
     if (!row) return [];
     if (Number.isFinite(row.startMs) && !Number.isFinite(game.startMs)) game.startMs = row.startMs;
     return (row.books || []).map((raw) => {
@@ -206,7 +206,7 @@
     const snap = heat.snapshot;
     if (!snap || !Array.isArray(snap.games)) return [];
     const row = snap.games.find((g) => g.key === game.key)
-      || snap.games.find((g) => matchTitle(game, g.matchup || ''));
+      || snap.games.find((g) => sameMatch(game, g));
     if (!row) return [];
     return (row.books || []).map((raw) => {
       const book = emptyBook({
@@ -1303,7 +1303,7 @@
     const snap = heat.bookCache;
     if (!snap || !Array.isArray(snap.games)) return null;
     return snap.games.find((g) => g.key === game.key)
-      || snap.games.find((g) => sameMatch(game, g) || matchTitle(game, String(g.matchup || '').replace(/\s+VS\s+/i, ' vs ')))
+      || snap.games.find((g) => sameMatch(game, g))
       || null;
   }
 
@@ -1570,6 +1570,96 @@
     return text ? `<span class="heat-start">${esc(text)}</span>` : '';
   }
 
+  function canonicalName(name, names) {
+    const raw = String(name || '').trim();
+    const lower = raw.toLowerCase();
+    if (!lower) return raw;
+    let best = raw;
+    for (const other of names) {
+      const candidate = String(other || '').trim();
+      const otherLower = candidate.toLowerCase();
+      if (!otherLower || otherLower === lower || candidate.length <= best.length) continue;
+      const first = otherLower.split(/\s+/)[0];
+      if (otherLower.startsWith(`${lower} `) || first === lower) best = candidate;
+    }
+    return best;
+  }
+
+  function boardCounts(game) {
+    const alerts = game.alerts || [];
+    if (!alerts.length) return null;
+    const labels = [];
+    for (const alert of alerts) {
+      if (alert.team) labels.push(alert.team);
+      if (alert.opponent) labels.push(alert.opponent);
+    }
+    const sides = new Map();
+    const sideOf = (name) => {
+      const label = canonicalName(name, labels);
+      const id = label.toLowerCase();
+      if (!id) return null;
+      if (!sides.has(id)) sides.set(id, { name: label, count: 0, moneyline: 0, spread: 0, other: 0, preCount: 0, lastTake: '' });
+      return sides.get(id);
+    };
+    const ordered = alerts.slice().sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
+    let startMs = null;
+    for (const alert of ordered) {
+      const parsed = parseTiming(alert.timeText);
+      if (!parsed) continue;
+      if (parsed.kind !== 'upcoming') {
+        if (parsed.minutes === 0 && startMs == null) startMs = Date.parse(alert.ts);
+        continue;
+      }
+      const estimate = Date.parse(alert.ts) + parsed.minutes * 60000;
+      if (Number.isFinite(estimate)) { startMs = estimate; break; }
+    }
+    const cutoff = Number.isFinite(startMs) ? startMs - 60 * 60000 : null;
+    let first = null;
+    for (const alert of alerts) {
+      sideOf(alert.opponent);
+      const side = sideOf(alert.team);
+      if (!side || !alert.take) continue;
+      side.count += 1;
+      if (cutoff != null && Date.parse(alert.ts) <= cutoff) side.preCount += 1;
+      side.lastTake = alert.take;
+      if (!first || String(alert.ts) < String(first.ts)) first = { take: alert.take, ts: alert.ts };
+      if (alert.kind === 'moneyline') side.moneyline += 1;
+      else if (alert.kind === 'spread') side.spread += 1;
+      else side.other += 1;
+    }
+    const ranked = [...sides.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    if (!ranked.length) return null;
+    const total = ranked.reduce((n, side) => n + side.count, 0);
+    return { sides: ranked, total, cutoff, locked: cutoff != null && Date.now() >= cutoff, first };
+  }
+
+  function countSide(side, lead, pre, locked) {
+    if (!side) return `<div class="side${pre ? ' pre' : ''}"><div class="name">No takes yet</div><div class="count">0</div></div>`;
+    if (pre) {
+      return `<div class="side pre${lead && locked ? ' lead' : ''}"><div class="name">${esc(side.name)}</div><div class="count">${locked ? side.preCount : '—'}</div><div class="meta${locked ? '' : ' pending'}">${locked ? '1hr before' : 'Not 1hr before yet'}</div></div>`;
+    }
+    const bits = [];
+    if (side.moneyline) bits.push(`${side.moneyline} ML`);
+    if (side.spread) bits.push(`${side.spread} spread`);
+    if (side.other) bits.push(`${side.other} other`);
+    return `<div class="side${lead ? ' lead' : ''}"><div class="name">${esc(side.name)}</div><div class="count">${side.count}</div><div class="meta">${esc(bits.join(' · ') || 'No market split')}${side.lastTake ? ` · last ${esc(side.lastTake)}` : ''}</div></div>`;
+  }
+
+  function countsHtml(game) {
+    const board = boardCounts(game);
+    if (!board) return '';
+    const left = board.sides[0];
+    const right = board.sides[1];
+    const tied = left && right && left.count === right.count;
+    const leftPct = board.total ? Math.round((left.count / board.total) * 100) : 0;
+    const rightPct = board.total && right ? Math.round((right.count / board.total) * 100) : 0;
+    const lean = tied
+      ? `Split evenly at <strong>${left.count}</strong> each`
+      : `Leaning <strong>take ${esc(left.name)}</strong> · ${left.count} of ${board.total}`;
+    const pre = board.cutoff == null ? '' : `<div class="sides pre-sides">${countSide(left, left && left.preCount > (right ? right.preCount : 0), true, board.locked)}${countSide(right, right && left && right.preCount > left.preCount, true, board.locked)}</div>`;
+    return `<div class="heat-counts"><div class="sides">${countSide(left, !tied, false, board.locked)}${countSide(right, false, false, board.locked)}</div>${pre}<div class="bar" aria-hidden="true"><span class="a" style="width:${leftPct}%"></span><span class="b" style="width:${rightPct}%"></span></div><p class="lean">${lean}</p></div>`;
+  }
+
   function tapeHtml(game) {
     const rows = heat.tape.get(game.key) || [];
     if (!rows.length) return '';
@@ -1617,6 +1707,7 @@
         <div><span>Book’s best</span><b>${esc(bestText)}</b><strong class="up">${money(map.best && map.best.pl)}</strong></div>
         <div><span>Book’s worst</span><b>${esc(worstText)}</b><strong class="down">${money(map.worst && map.worst.pl)}</strong></div>
       </div>
+      ${countsHtml(game)}
       ${tapeHtml(game)}
       <button type="button" class="more heat-more">${open ? 'Hide scores' : 'Every score'}</button>
       ${matrix}
@@ -1638,9 +1729,15 @@
     return id || `${sport}|${String(matchup || '').toUpperCase()}`;
   }
 
+  function sameSport(a, b) {
+    const left = sportKey(a && a.sport);
+    const right = sportKey(b && b.sport);
+    if (!left || !right || left === 'Sport' || right === 'Sport') return true;
+    return left === right;
+  }
+
   function sameMatch(a, b) {
-    if (!a || !b) return false;
-    if (soccerSport(a.sport) !== soccerSport(b.sport) && a.sport !== b.sport) return false;
+    if (!a || !b || !sameSport(a, b)) return false;
     return !!matchTitle(a, String(b.matchup || '').replace(/\s+VS\s+/i, ' vs '));
   }
 
@@ -1650,7 +1747,16 @@
       list.push(game);
       return game;
     }
-    hit.alerts = [...(hit.alerts || []), ...(game.alerts || [])];
+    if (game.alerts && game.alerts.length) {
+      const seen = new Set((hit.alerts || []).map((alert) => alert.id || `${alert.ts}|${alert.take}|${alert.team}`));
+      hit.alerts = [...(hit.alerts || [])];
+      for (const alert of game.alerts) {
+        const id = alert.id || `${alert.ts}|${alert.take}|${alert.team}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        hit.alerts.push(alert);
+      }
+    }
     if (game.url) hit.url = game.url;
     if (game.gameId) hit.gameId = game.gameId;
     if (Number.isFinite(game.startMs) && game.source !== 'cache' && (game.source !== 'kalshi' || !Number.isFinite(hit.startMs))) hit.startMs = game.startMs;

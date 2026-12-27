@@ -1344,6 +1344,16 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
 .heat-best .up { color: var(--good); }
 .heat-best .down { color: #fb7185; }
 
+.heat-counts {
+  margin: 0 0 8px;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--bg-2);
+}
+.heat-counts .side { background: var(--card); }
+.heat-counts .side .count { font-size: 18px; }
+.heat-counts .lean { margin-top: 2px; white-space: normal; }
+
 .heat-tape {
   list-style: none;
   margin: 0 0 8px;
