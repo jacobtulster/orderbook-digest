@@ -152,8 +152,10 @@
 
   function hydrateBooks(game, raws) {
     return (raws || []).map((raw) => {
+      const listed = raw.kind === 'spread' ? listedSpreadStrike(raw.label) : null;
       const book = emptyBook({
         ...raw,
+        strike: listed != null ? listed : raw.strike,
         ticker: raw.ticker || `cache:${raw.label}`,
         source: raw.source || 'Kalshi',
         gameKey: game.key,
@@ -510,6 +512,15 @@
     try { return JSON.parse(market.outcomePrices || '[]').map(Number); } catch { return []; }
   }
 
+  function listedSpreadStrike(label) {
+    const text = String(label || '');
+    const paren = text.match(/\(([+-]?\d+(?:\.\d+)?)\)/);
+    if (paren && Number.isFinite(Number(paren[1]))) return Math.abs(Number(paren[1]));
+    const over = text.match(/wins by over\s+(\d+(?:\.\d+)?)/i);
+    if (over && Number.isFinite(Number(over[1]))) return Number(over[1]);
+    return null;
+  }
+
   function classifyPoly(market, names) {
     const q = String(market.question || '');
     const group = String(market.groupItemTitle || '');
@@ -518,7 +529,8 @@
     const outcomes = parseOutcomes(market);
     const prices = parsePrices(market);
     if (/spread/i.test(text)) {
-      const strike = Math.abs(Number((text.match(/(-?\d+(?:\.\d+)?)/) || [])[1]));
+      const strike = listedSpreadStrike(text);
+      if (strike == null) return null;
       const team = outcomes[0] || q;
       const side = C.sideMatch(names.away, team) > C.sideMatch(names.home, team) ? 'away' : 'home';
       return { kind: 'spread', side, strike, label: q, yesOutcome: outcomes[0], last: prices[0] || 0 };
@@ -2656,6 +2668,7 @@
         <div><span>Book Results</span><b class="${pick.result < 0 ? 'down' : 'up'}">${bookMoney(pick.result)}</b></div>
       </div>
     </div>` : '';
+    const pendingLists = `${ratingListHtml('DOG')}${ratingListHtml('FAV')}`;
     return `<section class="diamond-card">
       ${rows.length ? `<div class="diamond-stage">
         <div class="diamond-side diamond-side-left">
@@ -2701,7 +2714,7 @@
           ${markers}
         </svg>
       </div>
-      ${detail}` : `<p class="diamond-empty">No finished games have a final score yet.</p>`}
+      ${detail}` : `${pendingLists ? `<div class="diamond-pending">${pendingLists}</div>` : ''}<p class="diamond-empty">No finished games have a final score yet.</p>`}
     </section>`;
   }
 

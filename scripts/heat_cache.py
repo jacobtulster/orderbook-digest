@@ -462,8 +462,10 @@ def classify_poly(market, names):
     outcomes = parse_json_list(market.get("outcomes"))
     prices = [float(x or 0) for x in parse_json_list(market.get("outcomePrices"))]
     if re.search(r"spread", text, re.I):
-        hit = re.search(r"(-?\d+(?:\.\d+)?)", text)
-        strike = abs(float(hit.group(1))) if hit else 0
+        hit = re.search(r"\(([+-]?\d+(?:\.\d+)?)\)", text) or re.search(r"wins by over\s+(\d+(?:\.\d+)?)", text, re.I)
+        if not hit:
+            return None
+        strike = abs(float(hit.group(1)))
         team = outcomes[0] if outcomes else question
         side = "away" if side_match(names[0], team) > side_match(names[1], team) else "home"
         return {"kind": "spread", "side": side, "strike": strike, "label": question, "yesOutcome": outcomes[0] if outcomes else "", "last": prices[0] if prices else 0}

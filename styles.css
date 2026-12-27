@@ -1167,6 +1167,21 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
   font-size: 13px;
   text-align: center;
 }
+.diamond-pending {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px 28px;
+  margin: 0 0 12px;
+}
+.diamond-pending .diamond-rates {
+  width: max-content;
+  max-width: 100%;
+  max-height: none;
+  overflow: visible;
+  align-items: center;
+  text-align: center;
+}
 .diamond-sports-pl {
   display: flex;
   flex-direction: column;
