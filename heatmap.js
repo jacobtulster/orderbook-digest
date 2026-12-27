@@ -2114,6 +2114,11 @@
     return { dogScore: 0, favScore: (fav - dog) / span };
   }
 
+  function pregameHeatRank(game) {
+    const rank = boardRank(pregameMap(game));
+    return rank && Number.isFinite(rank.dog) ? heatScores(rank) : null;
+  }
+
   function rateGames(games) {
     const ratings = new Map();
     for (const game of games) {
@@ -2179,32 +2184,19 @@
       return games.sort((a, b) => finalsLast(a, b) || ((heat.maps.get(b.key) || {}).dollars || 0) - ((heat.maps.get(a.key) || {}).dollars || 0) || gameClock(a) - gameClock(b));
     }
     if (heat.sort === 'dog' || heat.sort === 'fav') {
+      const side = heat.sort === 'fav' ? 'favScore' : 'dogScore';
       return games.sort((a, b) => {
         const done = finalsLast(a, b);
         if (done) return done;
-        const left = sideRank(a);
-        const right = sideRank(b);
+        const left = pregameHeatRank(a);
+        const right = pregameHeatRank(b);
         const clock = Math.abs(gameClock(a) - now) - Math.abs(gameClock(b) - now);
-        if (!left && !right) return clock;
-        if (!left) return 1;
-        if (!right) return -1;
-        if (heat.sort === 'fav') {
-          if (left.dog == null && right.dog == null) return clock;
-          if (left.dog == null) return 1;
-          if (right.dog == null) return -1;
-          return left.dog - right.dog || clock;
-        }
-        if (left.gap == null && right.gap == null) {
-          if (left.dog == null && right.dog == null) return clock;
-          if (left.dog == null) return 1;
-          if (right.dog == null) return -1;
-          return right.dog - left.dog || clock;
-        }
-        if (left.gap == null) return 1;
-        if (right.gap == null) return -1;
-        const dogLeft = left.dog == null ? -Infinity : left.dog;
-        const dogRight = right.dog == null ? -Infinity : right.dog;
-        return right.gap - left.gap || dogRight - dogLeft || clock;
+        const leftScore = left && Number.isFinite(left[side]) ? left[side] : null;
+        const rightScore = right && Number.isFinite(right[side]) ? right[side] : null;
+        if (leftScore == null && rightScore == null) return clock;
+        if (leftScore == null) return 1;
+        if (rightScore == null) return -1;
+        return rightScore - leftScore || clock;
       });
     }
     return games.sort((a, b) => finalsLast(a, b) || Math.abs(gameClock(a) - now) - Math.abs(gameClock(b) - now) || gameClock(a) - gameClock(b));
