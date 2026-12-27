@@ -276,13 +276,117 @@ def attach_pregame(row, previous=None):
     return row
 
 
-def match_title(matchup, title):
+POLY_SPORT = {
+    "nfl": "NFL", "cfb": "NCAAF", "nba": "NBA", "cbb": "NCAAB", "nhl": "NHL", "mlb": "MLB", "wnba": "WNBA",
+    "mls": "SOCCER", "epl": "SOCCER", "ucl": "SOCCER",
+}
+
+NHL_NICK = {
+    "anaheim": "ducks", "boston": "bruins", "buffalo": "sabres", "calgary": "flames", "carolina": "hurricanes",
+    "chicago": "blackhawks", "colorado": "avalanche", "columbus": "blue jackets", "dallas": "stars",
+    "detroit": "red wings", "edmonton": "oilers", "florida": "panthers", "los angeles": "kings",
+    "minnesota": "wild", "montreal": "canadiens", "nashville": "predators", "new jersey": "devils",
+    "new york i": "islanders", "new york r": "rangers", "ottawa": "senators", "philadelphia": "flyers",
+    "pittsburgh": "penguins", "san jose": "sharks", "seattle": "kraken", "st louis": "blues",
+    "tampa bay": "lightning", "toronto": "maple leafs", "utah": "mammoth", "vancouver": "canucks",
+    "vegas": "golden knights", "washington": "capitals", "winnipeg": "jets",
+}
+
+
+def nick_key(name):
+    return re.sub(r"\s+", " ", str(name or "").lower().replace(".", "")).strip()
+
+
+def team_nick(name, sport):
+    return NHL_NICK.get(nick_key(name), "") if sport == "NHL" else ""
+
+
+def team_score(name, text, sport):
+    base = side_match(name, text)
+    nick = team_nick(name, sport)
+    if nick and re.search(r"\b" + re.escape(nick).replace(r"\ ", r"\s+") + r"\b", str(text or ""), re.I):
+        return max(base, 0.92)
+    return base
+
+
+def poly_sport_of(slug, title):
+    head = str(slug or "").lower().split("-")[0]
+    if head in POLY_SPORT:
+        return POLY_SPORT[head]
+    text = f"{slug or ''} {title or ''}"
+    if re.search(r"\b(mlb|yankees|phillies|cubs|innings?)\b", text, re.I):
+        return "MLB"
+    if re.search(r"\b(wnba|aces|lynx)\b", text, re.I):
+        return "WNBA"
+    if re.search(r"\b(mls|galaxy|courage)\b", text, re.I) or re.search(r"\bcf\b", text, re.I):
+        return "SOCCER"
+    if re.search(r"\bnfl\b", text, re.I):
+        return "NFL"
+    if re.search(r"\bnhl\b", text, re.I):
+        return "NHL"
+    if re.search(r"\bnba\b", text, re.I):
+        return "NBA"
+    return ""
+
+
+def game_start_ms(game, start_ms=None):
+    if start_ms:
+        return start_ms
+    if game and game.get("startMs"):
+        return game.get("startMs")
+    day = ticker_day((game or {}).get("event") or (game or {}).get("key"))
+    if not day:
+        return None
+    return datetime(day.year, day.month, day.day, 17, tzinfo=timezone.utc).timestamp() * 1000
+
+
+def poly_book_fits(game, label):
+    sport = (game or {}).get("sport") or ""
+    if sport == "MLS":
+        sport = "SOCCER"
+    found = poly_sport_of("", label)
+    if found and found != sport:
+        return False
+    if sport == "NHL" and re.search(r"\b(cardinals|phillies|cubs|yankees|innings?|aces|lynx|galaxy|courage|bulls)\b", str(label or ""), re.I):
+        return False
+    dated = re.search(r"(20\d{2}-\d{2}-\d{2})", str(label or ""))
+    start = game_start_ms(game)
+    if dated and start:
+        when = datetime.fromisoformat(dated.group(1)).replace(hour=12, tzinfo=timezone.utc).timestamp() * 1000
+        if abs(when - start) > 48 * 3600000:
+            return False
+    return True
+
+
+def poly_event_fits(game, event, start_ms=None):
+    title = (event or {}).get("title") or ""
+    slug = (event or {}).get("slug") or ""
+    if not poly_book_fits(game, f"{slug} {title}"):
+        return False
+    start = game_start_ms(game, start_ms)
+    when = (event or {}).get("startTime") or (event or {}).get("eventDate") or (event or {}).get("endDate")
+    if start and when:
+        try:
+            hours = abs(datetime.fromisoformat(str(when).replace("Z", "+00:00")).timestamp() * 1000 - start) / 3600000
+        except Exception:
+            hours = 0
+        if hours > 36:
+            return False
+    slug_day = re.search(r"(20\d{2}-\d{2}-\d{2})", str(slug))
+    if slug_day and start:
+        day = datetime.fromisoformat(slug_day.group(1)).replace(hour=12, tzinfo=timezone.utc).timestamp() * 1000
+        if abs(day - start) > 36 * 3600000:
+            return False
+    return True
+
+
+def match_title(matchup, title, sport=None):
     names = halves(matchup)
     parts = re.split(r"\s+vs\.?\s+", str(title or "").split(":")[0], flags=re.I)
     if not names or len(parts) != 2:
         return 0.0
-    straight = min(side_match(names[0], parts[0]), side_match(names[1], parts[1]))
-    flipped = min(side_match(names[0], parts[1]), side_match(names[1], parts[0]))
+    straight = min(team_score(names[0], parts[0], sport), team_score(names[1], parts[1], sport))
+    flipped = min(team_score(names[0], parts[1], sport), team_score(names[1], parts[0], sport))
     return max(straight, flipped)
 
 
@@ -602,6 +706,10 @@ def find_poly_uncached(matchup, names, start_ms, game=None):
     queries = [f"{names[0]} {names[1]}", f"{tokens(names[0])[-1]} {tokens(names[1])[-1]}"]
     if game and game.get("sub"):
         queries.append(str(game["sub"]).split("(")[0])
+    nicks = [team_nick(names[0], (game or {}).get("sport")), team_nick(names[1], (game or {}).get("sport"))]
+    if all(nicks):
+        queries.append(" ".join(nicks))
+    start_ms = game_start_ms(game, start_ms)
     found = []
     for slug in slug_candidates(game or {}):
         try:
@@ -625,9 +733,9 @@ def find_poly_uncached(matchup, names, start_ms, game=None):
             events.append(event)
     ranked = []
     for event in events:
-        if skip_market(event.get("title") or ""):
+        if skip_market(event.get("title") or "") or not poly_event_fits(game, event, start_ms):
             continue
-        rank = match_title(matchup, event.get("title") or "")
+        rank = match_title(matchup, event.get("title") or "", (game or {}).get("sport"))
         if rank < 0.66:
             continue
         when = event.get("startTime") or event.get("eventDate") or event.get("endDate")
@@ -640,6 +748,8 @@ def find_poly_uncached(matchup, names, start_ms, game=None):
         if hours > 36:
             continue
         ranked.append((rank - hours / 100, event))
+    if found and not poly_event_fits(game, found[0], start_ms):
+        found = []
     if found:
         slug = found[0].get("slug")
     elif ranked:
@@ -708,7 +818,7 @@ def poly_books(game):
             if not market.get("conditionId") or float(market.get("volume") or 0) <= 0:
                 continue
             meta = classify_poly(market, poly_names)
-            if not meta:
+            if not meta or not poly_book_fits(game, meta.get("label") or market.get("question") or ""):
                 continue
             if flipped and meta.get("side") in ("home", "away"):
                 meta["side"] = "away" if meta["side"] == "home" else "home"
@@ -943,6 +1053,7 @@ def cycle():
             "books": [],
         }
         apply_live(row, boards, prev)
+        game["startMs"] = row.get("startMs") or game.get("startMs")
         if (row.get("live") or {}).get("state") == "post" and prev.get("books"):
             row["books"] = prev["books"]
             attach_pregame(row, prev)

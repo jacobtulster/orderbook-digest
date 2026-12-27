@@ -151,7 +151,7 @@
   }
 
   function hydrateBooks(game, raws) {
-    return (raws || []).map((raw) => {
+    return (raws || []).filter((raw) => raw.source !== 'Polymarket' || polyBookFits(game, raw.label)).map((raw) => {
       const listed = raw.kind === 'spread' ? listedSpreadStrike(raw.label) : null;
       const book = emptyBook({
         ...raw,
@@ -350,14 +350,97 @@
     return rows;
   }
 
+  const POLY_PREFIX = {
+    nfl: 'NFL', cfb: 'NCAAF', nba: 'NBA', cbb: 'NCAAB', nhl: 'NHL', mlb: 'MLB', wnba: 'WNBA',
+    mls: 'SOCCER', epl: 'SOCCER', ucl: 'SOCCER',
+  };
+
+  const NHL_NICK = {
+    anaheim: 'ducks', boston: 'bruins', buffalo: 'sabres', calgary: 'flames', carolina: 'hurricanes',
+    chicago: 'blackhawks', colorado: 'avalanche', columbus: 'blue jackets', dallas: 'stars',
+    detroit: 'red wings', edmonton: 'oilers', florida: 'panthers', 'los angeles': 'kings',
+    minnesota: 'wild', montreal: 'canadiens', nashville: 'predators', 'new jersey': 'devils',
+    'new york i': 'islanders', 'new york r': 'rangers', ottawa: 'senators', philadelphia: 'flyers',
+    pittsburgh: 'penguins', 'san jose': 'sharks', seattle: 'kraken', 'st louis': 'blues',
+    'tampa bay': 'lightning', toronto: 'maple leafs', utah: 'mammoth', vancouver: 'canucks',
+    vegas: 'golden knights', washington: 'capitals', winnipeg: 'jets',
+  };
+
+  function nickKey(name) {
+    return String(name || '').toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ').trim();
+  }
+
+  function teamNick(name, sport) {
+    return sportKey(sport) === 'NHL' ? (NHL_NICK[nickKey(name)] || '') : '';
+  }
+
+  function teamScore(name, text, sport) {
+    const base = C.sideMatch(name, text);
+    const nick = teamNick(name, sport);
+    if (nick && new RegExp(`\\b${nick.replace(/ /g, '\\s+')}\\b`, 'i').test(String(text || ''))) return Math.max(base, 0.92);
+    return base;
+  }
+
+  function polySportOf(slug, title) {
+    const head = String(slug || '').toLowerCase().split('-')[0];
+    if (POLY_PREFIX[head]) return POLY_PREFIX[head];
+    const text = `${slug || ''} ${title || ''}`;
+    if (/\b(mlb|yankees|phillies|cubs|innings?)\b/i.test(text)) return 'MLB';
+    if (/\b(wnba|aces|lynx)\b/i.test(text)) return 'WNBA';
+    if (/\b(mls|galaxy|courage)\b/i.test(text) || /\bcf\b/i.test(text)) return 'SOCCER';
+    if (/\bnfl\b/i.test(text)) return 'NFL';
+    if (/\bnhl\b/i.test(text)) return 'NHL';
+    if (/\bnba\b/i.test(text)) return 'NBA';
+    return '';
+  }
+
+  function polyBookFits(game, label) {
+    const sport = sportKey(game.sport);
+    const found = polySportOf('', label);
+    if (found && found !== sport) return false;
+    if (sport === 'NHL' && /\b(cardinals|phillies|cubs|yankees|innings?|aces|lynx|galaxy|courage|bulls)\b/i.test(String(label || ''))) return false;
+    const dated = String(label || '').match(/(20\d{2}-\d{2}-\d{2})/);
+    const start = Number.isFinite(game.startMs) ? game.startMs : tickerStartMs(game.key);
+    if (dated && Number.isFinite(start)) {
+      const when = Date.parse(`${dated[1]}T12:00:00Z`);
+      if (Number.isFinite(when) && Math.abs(when - start) > 48 * 3600000) return false;
+    }
+    return true;
+  }
+
+  function tickerStartMs(key) {
+    const hit = String(key || '').match(/(\d{2})([A-Z]{3})(\d{2})/);
+    if (!hit) return null;
+    const months = { JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5, JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11 };
+    const month = months[hit[2]];
+    if (month == null) return null;
+    return Date.UTC(2000 + Number(hit[1]), month, Number(hit[3]), 17);
+  }
+
+  function polyEventFits(game, event) {
+    const title = event && (event.title || '');
+    const slug = event && (event.slug || '');
+    if (!polyBookFits(game, `${slug} ${title}`)) return false;
+    const start = Number.isFinite(game.startMs) ? game.startMs : tickerStartMs(game.key);
+    const when = Date.parse((event && (event.startTime || event.eventDate || event.endDate)) || '');
+    if (Number.isFinite(start) && Number.isFinite(when) && Math.abs(when - start) > 36 * 3600000) return false;
+    const slugDay = String(slug).match(/(20\d{2}-\d{2}-\d{2})/);
+    if (slugDay && Number.isFinite(start)) {
+      const day = Date.parse(`${slugDay[1]}T12:00:00Z`);
+      if (Number.isFinite(day) && Math.abs(day - start) > 36 * 3600000) return false;
+    }
+    return true;
+  }
+
   function matchTitle(game, title) {
     const names = halves(game.matchup);
     const parts = String(title || '').replace(/:.*$/, '').split(/\s+vs\.?\s+/i);
     if (!names || parts.length !== 2) return null;
-    const a1 = C.sideMatch(names.away, parts[0]);
-    const h1 = C.sideMatch(names.home, parts[1]);
-    const a2 = C.sideMatch(names.away, parts[1]);
-    const h2 = C.sideMatch(names.home, parts[0]);
+    const sport = game.sport;
+    const a1 = teamScore(names.away, parts[0], sport);
+    const h1 = teamScore(names.home, parts[1], sport);
+    const a2 = teamScore(names.away, parts[1], sport);
+    const h2 = teamScore(names.home, parts[0], sport);
     const flipped = a2 + h2 > a1 + h1;
     const pair = flipped ? [a2, h2] : [a1, h1];
     if (Math.min(...pair) < 0.66) return null;
@@ -1420,7 +1503,9 @@
   }
 
   async function findPolyEvents(game, names) {
+    const nicks = [teamNick(names.away, game.sport), teamNick(names.home, game.sport)].filter(Boolean);
     const queries = [`${pretty(names.away)} ${pretty(names.home)}`, polyQuery(names)];
+    if (nicks.length === 2) queries.push(nicks.join(' '));
     let events = [];
     for (const q of queries) {
       try {
@@ -1436,11 +1521,12 @@
       return true;
     });
     const ranked = events.map((ev) => {
-      if (skipMarket(ev.title || '')) return null;
+      if (skipMarket(ev.title || '') || !polyEventFits(game, ev)) return null;
       const hit = matchTitle(game, ev.title || '');
       if (!hit) return null;
+      const start = Number.isFinite(game.startMs) ? game.startMs : tickerStartMs(game.key);
       const when = Date.parse(ev.startTime || ev.eventDate || ev.endDate || 0);
-      const hours = Number.isFinite(when) && Number.isFinite(game.startMs) ? Math.abs(when - game.startMs) / 3600000 : 12;
+      const hours = Number.isFinite(when) && Number.isFinite(start) ? Math.abs(when - start) / 3600000 : 12;
       if (hours > 36) return null;
       return { ev, rank: hit.rank - hours / 100 };
     }).filter(Boolean).sort((a, b) => b.rank - a.rank);
@@ -2276,7 +2362,7 @@
       const rating = heat.ratings.get(game.key);
       if (!rating || rating.countSide !== side || rating.heatSide !== side) continue;
       if (rating.countScore == null || rating.heatScore == null) continue;
-      if (rating.countScore < 8 || rating.heatScore < 8) continue;
+      if (rating.countScore < 7 || rating.heatScore < 7) continue;
       const map = pregameMap(game);
       const fav = map && map.fav;
       if (!fav || !fav.name || !fav.dog) continue;
