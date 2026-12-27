@@ -25,10 +25,17 @@ const els = {
 };
 
 function pretty(text) {
-  return String(text || '')
-    .toLowerCase()
-    .replace(/\b([a-z])/g, (m) => m.toUpperCase())
-    .replace(/\bVs\b/g, 'vs');
+  const raw = String(text || '').trim();
+  if (!raw) return '';
+  const keep = new Set(['fc', 'cf', 'afc', 'sc', 'lsu', 'ucf', 'usc', 'ucla', 'unlv', 'byu', 'smu', 'tcu', 'unc', 'qpr']);
+  if (/[a-z]/.test(raw) && /[A-Z]/.test(raw)) return raw.replace(/\bFc\b/g, 'FC').replace(/\bVs\b/g, 'vs');
+  return raw.toLowerCase().split(/(\s+|[-/])/).map((part, index) => {
+    if (!part || /^\s+$/.test(part) || part === '-' || part === '/') return part;
+    if (keep.has(part)) return part.toUpperCase();
+    if (index > 0 && (part === 'of' || part === 'at' || part === 'the')) return part;
+    if (part === 'st' || part === 'st.') return 'St.';
+    return part.charAt(0).toUpperCase() + part.slice(1);
+  }).join('').replace(/\bVs\b/g, 'vs');
 }
 
 function ago(ts) {

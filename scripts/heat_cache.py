@@ -203,6 +203,8 @@ def match_live(game, boards):
         "homeAbbr": event["awayAbbr"] if flipped else event["homeAbbr"],
         "awayLogo": event["homeLogo"] if flipped else event["awayLogo"],
         "homeLogo": event["awayLogo"] if flipped else event["homeLogo"],
+        "awayName": event["home"] if flipped else event["away"],
+        "homeName": event["away"] if flipped else event["home"],
     }
     if start_ms:
         live["startMs"] = start_ms
@@ -297,6 +299,100 @@ def nick_key(name):
     return re.sub(r"\s+", " ", str(name or "").lower().replace(".", "")).strip()
 
 
+PRO_NAMES = {
+    "NFL": {
+        "arizona": "Arizona Cardinals", "atlanta": "Atlanta Falcons", "baltimore": "Baltimore Ravens", "buffalo": "Buffalo Bills",
+        "carolina": "Carolina Panthers", "chicago": "Chicago Bears", "cincinnati": "Cincinnati Bengals", "cleveland": "Cleveland Browns",
+        "dallas": "Dallas Cowboys", "denver": "Denver Broncos", "detroit": "Detroit Lions", "green bay": "Green Bay Packers",
+        "houston": "Houston Texans", "indianapolis": "Indianapolis Colts", "jacksonville": "Jacksonville Jaguars", "kansas city": "Kansas City Chiefs",
+        "las vegas": "Las Vegas Raiders", "los angeles c": "Los Angeles Chargers", "los angeles r": "Los Angeles Rams",
+        "miami": "Miami Dolphins", "minnesota": "Minnesota Vikings", "new england": "New England Patriots", "new orleans": "New Orleans Saints",
+        "new york g": "New York Giants", "new york j": "New York Jets", "philadelphia": "Philadelphia Eagles", "pittsburgh": "Pittsburgh Steelers",
+        "san francisco": "San Francisco 49ers", "seattle": "Seattle Seahawks", "tampa bay": "Tampa Bay Buccaneers",
+        "tennessee": "Tennessee Titans", "washington": "Washington Commanders",
+    },
+    "NBA": {
+        "atlanta": "Atlanta Hawks", "boston": "Boston Celtics", "brooklyn": "Brooklyn Nets", "charlotte": "Charlotte Hornets",
+        "chicago": "Chicago Bulls", "cleveland": "Cleveland Cavaliers", "dallas": "Dallas Mavericks", "denver": "Denver Nuggets",
+        "detroit": "Detroit Pistons", "golden state": "Golden State Warriors", "houston": "Houston Rockets", "indiana": "Indiana Pacers",
+        "los angeles c": "Los Angeles Clippers", "los angeles l": "Los Angeles Lakers", "memphis": "Memphis Grizzlies", "miami": "Miami Heat",
+        "milwaukee": "Milwaukee Bucks", "minnesota": "Minnesota Timberwolves", "new orleans": "New Orleans Pelicans", "new york": "New York Knicks",
+        "oklahoma city": "Oklahoma City Thunder", "orlando": "Orlando Magic", "philadelphia": "Philadelphia 76ers", "phoenix": "Phoenix Suns",
+        "portland": "Portland Trail Blazers", "sacramento": "Sacramento Kings", "san antonio": "San Antonio Spurs", "toronto": "Toronto Raptors",
+        "utah": "Utah Jazz", "washington": "Washington Wizards",
+    },
+    "NHL": {
+        "anaheim": "Anaheim Ducks", "boston": "Boston Bruins", "buffalo": "Buffalo Sabres", "calgary": "Calgary Flames",
+        "carolina": "Carolina Hurricanes", "chicago": "Chicago Blackhawks", "colorado": "Colorado Avalanche", "columbus": "Columbus Blue Jackets",
+        "dallas": "Dallas Stars", "detroit": "Detroit Red Wings", "edmonton": "Edmonton Oilers", "florida": "Florida Panthers",
+        "los angeles": "Los Angeles Kings", "minnesota": "Minnesota Wild", "montreal": "Montreal Canadiens", "nashville": "Nashville Predators",
+        "new jersey": "New Jersey Devils", "new york i": "New York Islanders", "new york r": "New York Rangers", "ottawa": "Ottawa Senators",
+        "philadelphia": "Philadelphia Flyers", "pittsburgh": "Pittsburgh Penguins", "san jose": "San Jose Sharks", "seattle": "Seattle Kraken",
+        "st louis": "St. Louis Blues", "tampa bay": "Tampa Bay Lightning", "toronto": "Toronto Maple Leafs", "utah": "Utah Mammoth",
+        "vancouver": "Vancouver Canucks", "vegas": "Vegas Golden Knights", "washington": "Washington Capitals", "winnipeg": "Winnipeg Jets",
+    },
+    "MLB": {
+        "arizona": "Arizona Diamondbacks", "atlanta": "Atlanta Braves", "baltimore": "Baltimore Orioles", "boston": "Boston Red Sox",
+        "chicago c": "Chicago Cubs", "chicago w": "Chicago White Sox", "cincinnati": "Cincinnati Reds", "cleveland": "Cleveland Guardians",
+        "colorado": "Colorado Rockies", "detroit": "Detroit Tigers", "houston": "Houston Astros", "kansas city": "Kansas City Royals",
+        "los angeles a": "Los Angeles Angels", "los angeles d": "Los Angeles Dodgers", "miami": "Miami Marlins", "milwaukee": "Milwaukee Brewers",
+        "minnesota": "Minnesota Twins", "new york m": "New York Mets", "new york y": "New York Yankees", "athletics": "Athletics",
+        "philadelphia": "Philadelphia Phillies", "pittsburgh": "Pittsburgh Pirates", "san diego": "San Diego Padres",
+        "san francisco": "San Francisco Giants", "seattle": "Seattle Mariners", "st louis": "St. Louis Cardinals",
+        "tampa bay": "Tampa Bay Rays", "texas": "Texas Rangers", "toronto": "Toronto Blue Jays", "washington": "Washington Nationals",
+    },
+}
+
+CLUB_NICKS = (
+    "cardinals", "falcons", "ravens", "bills", "panthers", "bears", "bengals", "browns", "cowboys", "broncos", "lions", "packers",
+    "texans", "colts", "jaguars", "chiefs", "raiders", "chargers", "rams", "dolphins", "vikings", "patriots", "saints", "giants",
+    "jets", "eagles", "steelers", "49ers", "seahawks", "buccaneers", "titans", "commanders",
+    "hawks", "celtics", "nets", "hornets", "bulls", "cavaliers", "mavericks", "nuggets", "pistons", "warriors", "rockets", "pacers",
+    "clippers", "lakers", "grizzlies", "heat", "bucks", "timberwolves", "pelicans", "knicks", "thunder", "magic", "76ers", "suns",
+    "trail blazers", "kings", "spurs", "raptors", "jazz", "wizards",
+    "ducks", "bruins", "sabres", "flames", "hurricanes", "blackhawks", "avalanche", "blue jackets", "stars", "red wings", "oilers",
+    "wild", "canadiens", "predators", "devils", "islanders", "rangers", "senators", "flyers", "penguins", "sharks", "kraken",
+    "blues", "lightning", "maple leafs", "mammoth", "canucks", "golden knights", "capitals",
+    "diamondbacks", "braves", "orioles", "red sox", "cubs", "white sox", "reds", "guardians", "rockies", "tigers", "astros", "royals",
+    "angels", "dodgers", "marlins", "brewers", "twins", "mets", "yankees", "phillies", "pirates", "padres", "mariners", "rays",
+    "blue jays", "nationals",
+)
+
+
+def official_name(name, sport):
+    table = PRO_NAMES.get("SOCCER" if sport == "MLS" else sport) or PRO_NAMES.get(sport) or {}
+    return table.get(nick_key(name), name)
+
+
+def club_nick(name):
+    text = nick_key(name)
+    for nick in ("blue jackets", "red wings", "maple leafs", "golden knights", "trail blazers", "red sox", "white sox", "blue jays"):
+        if text.endswith(nick):
+            return nick
+    parts = [part for part in text.split(" ") if part]
+    return parts[-1] if parts else ""
+
+
+def label_names_other_club(game, label):
+    names = halves((game or {}).get("matchup"))
+    if not names:
+        return False
+    sport = (game or {}).get("sport")
+    mine = set()
+    for name in names:
+        official = official_name(name, sport)
+        mine.add(club_nick(official))
+        mine.add(nick_key(official))
+    text = str(label or "")
+    for nick in CLUB_NICKS:
+        if not re.search(r"\b" + re.escape(nick).replace(r"\ ", r"\s+") + r"\b", text, re.I):
+            continue
+        if nick in mine or any(nick in own for own in mine):
+            continue
+        return True
+    return False
+
+
 def team_nick(name, sport):
     return NHL_NICK.get(nick_key(name), "") if sport == "NHL" else ""
 
@@ -348,6 +444,8 @@ def poly_book_fits(game, label):
     if found and found != sport:
         return False
     if sport == "NHL" and re.search(r"\b(cardinals|phillies|cubs|yankees|innings?|aces|lynx|galaxy|courage|bulls)\b", str(label or ""), re.I):
+        return False
+    if label_names_other_club(game, label):
         return False
     dated = re.search(r"(20\d{2}-\d{2}-\d{2})", str(label or ""))
     start = game_start_ms(game)

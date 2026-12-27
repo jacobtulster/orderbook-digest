@@ -71,7 +71,22 @@
   const diamond = document.getElementById('heatDiamond');
 
   const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const pretty = (text) => String(text || '').toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase()).replace(/\bVs\b/g, 'vs');
+  const KEEP_CASE = new Set(['fc', 'cf', 'afc', 'sc', 'bk', 'fk', 'sk', 'lsu', 'ucf', 'usc', 'ucla', 'unlv', 'byu', 'smu', 'tcu', 'unc', 'usf', 'fiu', 'fau', 'uab', 'utep', 'utsa', 'fdu', 'liu', 'njit', 'uic', 'uconn', 'qpr']);
+  const SMALL_WORD = new Set(['of', 'at', 'the', 'and']);
+  function pretty(text) {
+    const raw = String(text || '').trim();
+    if (!raw) return '';
+    if (/[a-z]/.test(raw) && /[A-Z]/.test(raw)) {
+      return raw.replace(/\bFc\b/g, 'FC').replace(/\bCf\b/g, 'CF').replace(/\bAfc\b/g, 'AFC').replace(/\bVs\b/g, 'vs');
+    }
+    return raw.toLowerCase().split(/(\s+|[-/])/).map((part, index) => {
+      if (!part || /^\s+$/.test(part) || part === '-' || part === '/') return part;
+      if (KEEP_CASE.has(part)) return part.toUpperCase();
+      if (index > 0 && SMALL_WORD.has(part)) return part;
+      if (part === 'st' || part === 'st.') return 'St.';
+      return part.charAt(0).toUpperCase() + part.slice(1);
+    }).join('').replace(/\bVs\b/g, 'vs');
+  }
   const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
   const money = (n) => {
     const v = Math.round(Number(n) || 0);
@@ -370,7 +385,124 @@
     return String(name || '').toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ').trim();
   }
 
+  const PRO_TEAMS = {
+    NFL: {
+      arizona: 'Arizona Cardinals', atlanta: 'Atlanta Falcons', baltimore: 'Baltimore Ravens', buffalo: 'Buffalo Bills',
+      carolina: 'Carolina Panthers', chicago: 'Chicago Bears', cincinnati: 'Cincinnati Bengals', cleveland: 'Cleveland Browns',
+      dallas: 'Dallas Cowboys', denver: 'Denver Broncos', detroit: 'Detroit Lions', 'green bay': 'Green Bay Packers',
+      houston: 'Houston Texans', indianapolis: 'Indianapolis Colts', jacksonville: 'Jacksonville Jaguars', 'kansas city': 'Kansas City Chiefs',
+      'las vegas': 'Las Vegas Raiders', 'los angeles c': 'Los Angeles Chargers', 'los angeles r': 'Los Angeles Rams',
+      miami: 'Miami Dolphins', minnesota: 'Minnesota Vikings', 'new england': 'New England Patriots', 'new orleans': 'New Orleans Saints',
+      'new york g': 'New York Giants', 'new york j': 'New York Jets', philadelphia: 'Philadelphia Eagles', pittsburgh: 'Pittsburgh Steelers',
+      'san francisco': 'San Francisco 49ers', seattle: 'Seattle Seahawks', 'tampa bay': 'Tampa Bay Buccaneers',
+      tennessee: 'Tennessee Titans', washington: 'Washington Commanders',
+    },
+    NBA: {
+      atlanta: 'Atlanta Hawks', boston: 'Boston Celtics', brooklyn: 'Brooklyn Nets', charlotte: 'Charlotte Hornets',
+      chicago: 'Chicago Bulls', cleveland: 'Cleveland Cavaliers', dallas: 'Dallas Mavericks', denver: 'Denver Nuggets',
+      detroit: 'Detroit Pistons', 'golden state': 'Golden State Warriors', houston: 'Houston Rockets', indiana: 'Indiana Pacers',
+      'los angeles c': 'Los Angeles Clippers', 'los angeles l': 'Los Angeles Lakers', memphis: 'Memphis Grizzlies', miami: 'Miami Heat',
+      milwaukee: 'Milwaukee Bucks', minnesota: 'Minnesota Timberwolves', 'new orleans': 'New Orleans Pelicans', 'new york': 'New York Knicks',
+      'oklahoma city': 'Oklahoma City Thunder', orlando: 'Orlando Magic', philadelphia: 'Philadelphia 76ers', phoenix: 'Phoenix Suns',
+      portland: 'Portland Trail Blazers', sacramento: 'Sacramento Kings', 'san antonio': 'San Antonio Spurs', toronto: 'Toronto Raptors',
+      utah: 'Utah Jazz', washington: 'Washington Wizards',
+    },
+    NHL: {
+      anaheim: 'Anaheim Ducks', boston: 'Boston Bruins', buffalo: 'Buffalo Sabres', calgary: 'Calgary Flames',
+      carolina: 'Carolina Hurricanes', chicago: 'Chicago Blackhawks', colorado: 'Colorado Avalanche', columbus: 'Columbus Blue Jackets',
+      dallas: 'Dallas Stars', detroit: 'Detroit Red Wings', edmonton: 'Edmonton Oilers', florida: 'Florida Panthers',
+      'los angeles': 'Los Angeles Kings', minnesota: 'Minnesota Wild', montreal: 'Montreal Canadiens', nashville: 'Nashville Predators',
+      'new jersey': 'New Jersey Devils', 'new york i': 'New York Islanders', 'new york r': 'New York Rangers', ottawa: 'Ottawa Senators',
+      philadelphia: 'Philadelphia Flyers', pittsburgh: 'Pittsburgh Penguins', 'san jose': 'San Jose Sharks', seattle: 'Seattle Kraken',
+      'st louis': 'St. Louis Blues', 'tampa bay': 'Tampa Bay Lightning', toronto: 'Toronto Maple Leafs', utah: 'Utah Mammoth',
+      vancouver: 'Vancouver Canucks', vegas: 'Vegas Golden Knights', washington: 'Washington Capitals', winnipeg: 'Winnipeg Jets',
+    },
+    MLB: {
+      arizona: 'Arizona Diamondbacks', atlanta: 'Atlanta Braves', baltimore: 'Baltimore Orioles', boston: 'Boston Red Sox',
+      'chicago c': 'Chicago Cubs', 'chicago w': 'Chicago White Sox', cincinnati: 'Cincinnati Reds', cleveland: 'Cleveland Guardians',
+      colorado: 'Colorado Rockies', detroit: 'Detroit Tigers', houston: 'Houston Astros', 'kansas city': 'Kansas City Royals',
+      'los angeles a': 'Los Angeles Angels', 'los angeles d': 'Los Angeles Dodgers', miami: 'Miami Marlins', milwaukee: 'Milwaukee Brewers',
+      minnesota: 'Minnesota Twins', 'new york m': 'New York Mets', 'new york y': 'New York Yankees', athletics: 'Athletics',
+      philadelphia: 'Philadelphia Phillies', pittsburgh: 'Pittsburgh Pirates', 'san diego': 'San Diego Padres',
+      'san francisco': 'San Francisco Giants', seattle: 'Seattle Mariners', 'st louis': 'St. Louis Cardinals',
+      'tampa bay': 'Tampa Bay Rays', texas: 'Texas Rangers', toronto: 'Toronto Blue Jays', washington: 'Washington Nationals',
+    },
+  };
+
+  const CLUB_NICKS = [
+    ['NFL', 'cardinals'], ['NFL', 'falcons'], ['NFL', 'ravens'], ['NFL', 'bills'], ['NFL', 'panthers'], ['NFL', 'bears'],
+    ['NFL', 'bengals'], ['NFL', 'browns'], ['NFL', 'cowboys'], ['NFL', 'broncos'], ['NFL', 'lions'], ['NFL', 'packers'],
+    ['NFL', 'texans'], ['NFL', 'colts'], ['NFL', 'jaguars'], ['NFL', 'chiefs'], ['NFL', 'raiders'], ['NFL', 'chargers'],
+    ['NFL', 'rams'], ['NFL', 'dolphins'], ['NFL', 'vikings'], ['NFL', 'patriots'], ['NFL', 'saints'], ['NFL', 'giants'],
+    ['NFL', 'jets'], ['NFL', 'eagles'], ['NFL', 'steelers'], ['NFL', '49ers'], ['NFL', 'seahawks'], ['NFL', 'buccaneers'],
+    ['NFL', 'titans'], ['NFL', 'commanders'],
+    ['NBA', 'hawks'], ['NBA', 'celtics'], ['NBA', 'nets'], ['NBA', 'hornets'], ['NBA', 'bulls'], ['NBA', 'cavaliers'],
+    ['NBA', 'mavericks'], ['NBA', 'nuggets'], ['NBA', 'pistons'], ['NBA', 'warriors'], ['NBA', 'rockets'], ['NBA', 'pacers'],
+    ['NBA', 'clippers'], ['NBA', 'lakers'], ['NBA', 'grizzlies'], ['NBA', 'heat'], ['NBA', 'bucks'], ['NBA', 'timberwolves'],
+    ['NBA', 'pelicans'], ['NBA', 'knicks'], ['NBA', 'thunder'], ['NBA', 'magic'], ['NBA', '76ers'], ['NBA', 'suns'],
+    ['NBA', 'trail blazers'], ['NBA', 'kings'], ['NBA', 'spurs'], ['NBA', 'raptors'], ['NBA', 'jazz'], ['NBA', 'wizards'],
+    ['NHL', 'ducks'], ['NHL', 'bruins'], ['NHL', 'sabres'], ['NHL', 'flames'], ['NHL', 'hurricanes'], ['NHL', 'blackhawks'],
+    ['NHL', 'avalanche'], ['NHL', 'blue jackets'], ['NHL', 'stars'], ['NHL', 'red wings'], ['NHL', 'oilers'], ['NHL', 'panthers'],
+    ['NHL', 'kings'], ['NHL', 'wild'], ['NHL', 'canadiens'], ['NHL', 'predators'], ['NHL', 'devils'], ['NHL', 'islanders'],
+    ['NHL', 'rangers'], ['NHL', 'senators'], ['NHL', 'flyers'], ['NHL', 'penguins'], ['NHL', 'sharks'], ['NHL', 'kraken'],
+    ['NHL', 'blues'], ['NHL', 'lightning'], ['NHL', 'maple leafs'], ['NHL', 'mammoth'], ['NHL', 'canucks'], ['NHL', 'golden knights'],
+    ['NHL', 'capitals'], ['NHL', 'jets'],
+    ['MLB', 'diamondbacks'], ['MLB', 'braves'], ['MLB', 'orioles'], ['MLB', 'red sox'], ['MLB', 'cubs'], ['MLB', 'white sox'],
+    ['MLB', 'reds'], ['MLB', 'guardians'], ['MLB', 'rockies'], ['MLB', 'tigers'], ['MLB', 'astros'], ['MLB', 'royals'],
+    ['MLB', 'angels'], ['MLB', 'dodgers'], ['MLB', 'marlins'], ['MLB', 'brewers'], ['MLB', 'twins'], ['MLB', 'mets'],
+    ['MLB', 'yankees'], ['MLB', 'phillies'], ['MLB', 'pirates'], ['MLB', 'padres'], ['MLB', 'giants'], ['MLB', 'mariners'],
+    ['MLB', 'cardinals'], ['MLB', 'rays'], ['MLB', 'rangers'], ['MLB', 'blue jays'], ['MLB', 'nationals'],
+  ];
+
+  function officialName(name, sport, espn) {
+    if (espn) return espn;
+    const table = PRO_TEAMS[sportKey(sport)];
+    const hit = table && table[nickKey(name)];
+    if (hit) return hit;
+    return pretty(name).replace(/\bSt\.$/, 'State');
+  }
+
+  function matchupTitle(game) {
+    const names = shownNames(game);
+    return names ? `${names.away} vs ${names.home}` : pretty(game.matchup);
+  }
+
+  function shownNames(game, live) {
+    const raw = halves(game.matchup);
+    if (!raw) return null;
+    const row = live || cacheLive(game) || heat.scores.get(game.key) || null;
+    return {
+      away: officialName(raw.away, game.sport, row && row.awayName),
+      home: officialName(raw.home, game.sport, row && row.homeName),
+    };
+  }
+
+  function clubNick(name) {
+    const text = nickKey(name);
+    const two = ['blue jackets', 'red wings', 'maple leafs', 'golden knights', 'trail blazers', 'red sox', 'white sox', 'blue jays'];
+    const hit = two.find((nick) => text.endsWith(nick));
+    if (hit) return hit;
+    const parts = text.split(' ').filter(Boolean);
+    return parts[parts.length - 1] || '';
+  }
+
+  function labelNamesOtherClub(game, label) {
+    const names = shownNames(game);
+    if (!names) return false;
+    const mine = new Set([clubNick(names.away), clubNick(names.home), nickKey(names.away), nickKey(names.home)]);
+    const text = String(label || '');
+    for (const [, nick] of CLUB_NICKS) {
+      if (!new RegExp(`\\b${nick.replace(/ /g, '\\s+')}\\b`, 'i').test(text)) continue;
+      if (mine.has(nick) || [...mine].some((own) => own.includes(nick))) continue;
+      return true;
+    }
+    return false;
+  }
+
   function teamNick(name, sport) {
+    const official = officialName(name, sport);
+    const nick = clubNick(official);
+    if (nick && nick !== nickKey(name)) return nick;
     return sportKey(sport) === 'NHL' ? (NHL_NICK[nickKey(name)] || '') : '';
   }
 
@@ -399,6 +531,7 @@
     const found = polySportOf('', label);
     if (found && found !== sport) return false;
     if (sport === 'NHL' && /\b(cardinals|phillies|cubs|yankees|innings?|aces|lynx|galaxy|courage|bulls)\b/i.test(String(label || ''))) return false;
+    if (labelNamesOtherClub(game, label)) return false;
     const dated = String(label || '').match(/(20\d{2}-\d{2}-\d{2})/);
     const start = Number.isFinite(game.startMs) ? game.startMs : tickerStartMs(game.key);
     if (dated && Number.isFinite(start)) {
@@ -1194,7 +1327,7 @@
   }
 
   function buildMap(game, books, live) {
-    const names = halves(game.matchup);
+    const names = shownNames(game, live) || halves(game.matchup);
     const soccer = game.sport === 'SOCCER' || game.sport === 'MLS';
     const spreadFav = soccer ? null : spreadFavorite(game, names);
     let fav = spreadFav || favoriteOf(books, names);
@@ -1481,6 +1614,8 @@
       homeAbbr: hit.flipped ? g.awayAbbr : g.homeAbbr,
       awayLogo: hit.flipped ? g.homeLogo : g.awayLogo,
       homeLogo: hit.flipped ? g.awayLogo : g.homeLogo,
+      awayName: hit.flipped ? g.home : g.away,
+      homeName: hit.flipped ? g.away : g.home,
       updatedAt: new Date().toISOString(),
       source: 'espn',
     };
@@ -1814,8 +1949,8 @@
   function cardHtml(game) {
     const map = heat.maps.get(game.key);
     const sport = String(game.sport || 'SPORT').replace(/[^A-Z0-9]/gi, '');
-    if (!map) return `<article class="heat-card" data-sport="${esc(sport)}"><div class="heat-top"><div><span class="sport">${esc(game.sport)}</span>${startHtml(game)}<h2>${esc(pretty(game.matchup))}</h2><p class="heat-muted">${heat.bookCache && heat.bookCache.building ? 'Counting bets…' : 'Waiting for counted bets…'}</p></div></div></article>`;
-    if (map.error) return `<article class="heat-card" data-sport="${esc(sport)}"><div class="heat-top"><div><span class="sport">${esc(game.sport)}</span>${startHtml(game)}<h2>${esc(pretty(game.matchup))}</h2><p class="heat-muted">${esc(map.error)}</p></div></div></article>`;
+    if (!map) return `<article class="heat-card" data-sport="${esc(sport)}"><div class="heat-top"><div><span class="sport">${esc(game.sport)}</span>${startHtml(game)}<h2>${esc(matchupTitle(game))}</h2><p class="heat-muted">${heat.bookCache && heat.bookCache.building ? 'Counting bets…' : 'Waiting for counted bets…'}</p></div></div></article>`;
+    if (map.error) return `<article class="heat-card" data-sport="${esc(sport)}"><div class="heat-top"><div><span class="sport">${esc(game.sport)}</span>${startHtml(game)}<h2>${esc(matchupTitle(game))}</h2><p class="heat-muted">${esc(map.error)}</p></div></div></article>`;
     const maxAbs = Math.max(...map.cells.flat().map((c) => Math.abs(c.pl || 0)), 1);
     const head = map.cols.map((c, i) => `<div class="heat-h">${esc(c.label)}<span>${pct(map.colChance[i])}</span></div>`).join('');
     const body = map.rows.map((row, i) => `<div class="heat-r">${esc(row.label)}<span>${pct(map.rowChance[i])}</span></div>${map.cells[i].map((cell) => {
