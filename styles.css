@@ -1025,7 +1025,8 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-width: 26%;
+  width: max-content;
+  max-width: 42%;
   max-height: 58%;
   pointer-events: none;
 }
@@ -1051,7 +1052,8 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
   display: flex;
   flex-direction: column;
   gap: 3px;
-  max-width: 100%;
+  width: max-content;
+  max-width: none;
   max-height: min(240px, 28vh);
   overflow: auto;
   pointer-events: auto;
@@ -1068,6 +1070,14 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
   white-space: nowrap;
   text-shadow: 0 2px 12px rgba(11, 15, 20, 0.92);
 }
+.diamond-rates em {
+  font-style: normal;
+  color: #ffe14a;
+  font-weight: 800;
+  margin-right: 4px;
+}
+.diamond-rates em.live { color: var(--good); }
+.diamond-rates em.final { color: #ff4d4d; }
 .diamond-rates b {
   color: var(--text);
   font-weight: 800;

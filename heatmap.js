@@ -2161,6 +2161,19 @@
     return rank && Number.isFinite(rank.dog) ? heatScores(rank) : null;
   }
 
+  function leftColumnGap(map) {
+    const top = map && map.cells && map.cells[0] && map.cells[0][0];
+    const mid = map && map.cells && map.cells[1] && map.cells[1][0];
+    if (!top || !mid || top.pl == null || mid.pl == null) return null;
+    return mid.pl - top.pl;
+  }
+
+  function capFlatTen(score, map) {
+    if (score !== 10) return score;
+    const gap = leftColumnGap(map);
+    return gap != null && gap >= 200000 ? 10 : 9;
+  }
+
   function rateGames(games) {
     const ratings = new Map();
     for (const game of games) {
@@ -2190,13 +2203,14 @@
       const heatScorePair = rank && Number.isFinite(rank.dog) ? heatScores(rank) : null;
       const heatReady = !!(heatScorePair && (heatScorePair.dogScore > 0 || heatScorePair.favScore > 0));
       const heatSide = heatReady ? pickSide(heatScorePair.dogScore, heatScorePair.favScore) : '';
-      const heatScore = heatReady ? (heatSide === 'DOG' ? heatScorePair.dogScore : heatScorePair.favScore) : null;
+      const rawHeat = heatReady ? outOfTen(heatSide === 'DOG' ? heatScorePair.dogScore : heatScorePair.favScore) : null;
+      const heatScore = heatSide === 'DOG' ? capFlatTen(rawHeat, map) : rawHeat;
       const countSide = counted ? pickSide(dogDisp, favDisp) : '';
       const countScore = countSide === 'DOG' ? dogDisp : favDisp;
       if (!heatReady && !counted) continue;
       ratings.set(game.key, {
         heatSide,
-        heatScore: heatReady ? outOfTen(heatScore) : null,
+        heatScore: heatScore,
         countSide,
         countScore: counted ? outOfTen(countScore) : null,
         dog: heatReady ? (heatScorePair.dogScore + dogDisp) / 2 : dogDisp,
@@ -2251,6 +2265,7 @@
       if (!fav || !fav.name || !fav.dog) continue;
       rows.push({
         name: sideNick(side === 'DOG' ? fav.dog : fav.name, game.sport),
+        when: rateWhen(game),
         countScore: rating.countScore,
         heatScore: rating.heatScore,
         rank: Math.min(rating.countScore, rating.heatScore) * 20 + rating.countScore + rating.heatScore,
@@ -2263,7 +2278,16 @@
     const rows = ratingPairs(side);
     if (!rows.length) return '';
     const label = side === 'DOG' ? 'Pings and heat map both dog' : 'Pings and heat map both favorite';
-    return `<ul class="diamond-rates ${side === 'DOG' ? 'dog' : 'fav'}" aria-label="${label}">${rows.map((row) => `<li><b>${esc(row.name)}</b> <span>${side} ${row.countScore}/10</span> <span>${side} ${row.heatScore}/10</span></li>`).join('')}</ul>`;
+    return `<ul class="diamond-rates ${side === 'DOG' ? 'dog' : 'fav'}" aria-label="${label}">${rows.map((row) => `<li>${row.when ? `<em class="${row.when === 'LIVE' ? 'live' : row.when === 'FINAL' ? 'final' : ''}">${esc(row.when)}</em> ` : ''}<b>${esc(row.name)}</b> <span>${side} ${row.countScore}/10</span> <span>${side} ${row.heatScore}/10</span></li>`).join('')}</ul>`;
+  }
+
+  function rateWhen(game) {
+    const live = cacheLive(game) || ((heat.maps.get(game.key) || {}).live) || heat.scores.get(game.key) || null;
+    if (live && live.state === 'post') return 'FINAL';
+    if (live && live.state === 'in') return 'LIVE';
+    const start = live && Number.isFinite(live.startMs) ? live.startMs : game.startMs;
+    if (Number.isFinite(start) && Date.now() >= start) return 'LIVE';
+    return startText(game, live);
   }
 
   function gameFinal(game) {
