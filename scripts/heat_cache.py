@@ -84,9 +84,14 @@ def get(url, tries=6):
     raise last
 
 
-def stamp():
+def stamp(days=0):
     # December is Eastern Standard Time.
-    return (datetime.now(timezone.utc) - timedelta(hours=5)).strftime("%y%b%d").upper()
+    return (datetime.now(timezone.utc) - timedelta(hours=5) + timedelta(days=days)).strftime("%y%b%d").upper()
+
+
+def on_board(ticker):
+    text = str(ticker or "")
+    return any(stamp(delta) in text for delta in (-1, 0, 1))
 
 
 def halves(matchup):
@@ -727,7 +732,6 @@ def poly_books(game):
 
 
 def discover():
-    today = stamp()
     games = []
     for sport, game_series, _spread, _total in US:
         try:
@@ -736,7 +740,7 @@ def discover():
             events = []
         for event in events:
             ticker = str(event.get("event_ticker") or "")
-            if today not in ticker:
+            if not on_board(ticker):
                 continue
             title = str(event.get("title") or "").split(":")[0]
             parts = re.split(r"\s+vs\.?\s+", title, flags=re.I)
@@ -757,7 +761,7 @@ def discover():
             events = []
         for event in events:
             ticker = str(event.get("event_ticker") or "")
-            if today not in ticker:
+            if not on_board(ticker):
                 continue
             title = str(event.get("title") or "").split(":")[0]
             parts = re.split(r"\s+vs\.?\s+", title, flags=re.I)

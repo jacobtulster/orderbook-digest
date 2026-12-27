@@ -380,6 +380,12 @@
     return `${get('year')}${get('month').toUpperCase()}${get('day')}`;
   }
 
+  function onBoardTicker(ticker) {
+    const text = String(ticker || '');
+    const now = Date.now();
+    return [-1, 0, 1].some((delta) => text.includes(kalshiStamp(now + delta * 24 * 3600000)));
+  }
+
   function emptyBook(meta) {
     return {
       ...meta,
@@ -1923,7 +1929,6 @@
   async function kalshiUsSlate() {
     const out = [];
     if (!await ensureKalshi()) return out;
-    const stamp = kalshiStamp(Date.now());
     for (const row of US_LEAGUES) {
       const series = SERIES[row.sport];
       if (!series) continue;
@@ -1931,7 +1936,7 @@
         let events = [];
         try { events = await kalshiEvents(name); } catch { continue; }
         for (const ev of events) {
-          if (!String(ev.event_ticker || '').includes(stamp)) continue;
+          if (!onBoardTicker(ev.event_ticker)) continue;
           const title = String(ev.title || '').replace(/:.*$/, '');
           const parts = title.split(/\s+vs\.?\s+/i);
           if (parts.length !== 2) continue;
@@ -1953,12 +1958,11 @@
   async function kalshiSoccer() {
     const out = [];
     if (!await ensureKalshi()) return out;
-    const stamp = kalshiStamp(Date.now());
     for (const series of SERIES.SOCCER.game) {
       let events = [];
       try { events = await kalshiEvents(series); } catch { continue; }
       for (const ev of events) {
-        if (!String(ev.event_ticker || '').includes(stamp)) continue;
+        if (!onBoardTicker(ev.event_ticker)) continue;
         const title = String(ev.title || '').replace(/:.*$/, '');
         const parts = title.split(/\s+vs\.?\s+/i);
         if (parts.length !== 2) continue;

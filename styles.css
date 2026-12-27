@@ -1422,7 +1422,19 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
 .heat-full span { color: var(--muted); font-size: 10px; }
 
 @media (max-width: 800px) {
-  .heat-grid { grid-template-columns: 1fr; }
+  .heat-grid { grid-template-columns: minmax(0, 1fr); }
   .heat-best { grid-template-columns: 1fr; }
-  .heat-sports { margin-left: 0; justify-content: flex-start; width: 100%; }
+  .heat-sort { align-items: flex-start; }
+  .heat-sports {
+    flex: 1 0 100%;
+    order: 2;
+    width: 100%;
+    margin: 2px 0 0;
+    margin-left: 0;
+    justify-content: flex-start;
+  }
+  .heat-sports .chip {
+    min-height: 36px;
+    padding: 8px 12px;
+  }
 }
