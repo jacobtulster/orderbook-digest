@@ -37,6 +37,7 @@ SOCCER = [
     "KXLIGUE1GAME",
     "KXMLSGAME",
     "KXUCLGAME",
+    "KXBELGIANPLGAME",
 ]
 BOARDS = {
     "NFL": ("football/nfl", ""),
@@ -319,6 +320,7 @@ POLY_SPORT = {
     "nfl": "NFL", "cfb": "NCAAF", "nba": "NBA", "cbb": "NCAAB", "nhl": "NHL", "mlb": "MLB", "wnba": "WNBA",
     "mls": "SOCCER", "epl": "SOCCER", "ucl": "SOCCER", "efl": "SOCCER", "elc": "SOCCER", "lal": "SOCCER",
     "laliga": "SOCCER", "sea": "SOCCER", "seriea": "SOCCER", "bun": "SOCCER", "bund": "SOCCER", "fl1": "SOCCER",
+    "bel": "SOCCER", "bel1": "SOCCER",
 }
 
 NHL_NICK = {
