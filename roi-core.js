@@ -78,7 +78,7 @@
     const A = tokens(name);
     const B = tokens(other).concat(tokens(shortName || ''));
     const distinctive = A.filter((t) => t.length >= 5 && B.includes(t));
-    if (distinctive.length && A.some((t) => B.includes(t))) return 0.8;
+    if (distinctive.length && A.some((t) => B.includes(t))) return Math.max(base, 0.66);
     return base;
   }
 

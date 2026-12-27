@@ -132,7 +132,7 @@ def side_match(a, b):
         return base
     distinctive = [t for t in left if len(t) >= 5 and t in right]
     if distinctive and any(t in right for t in left):
-        return 0.8
+        return max(base, 0.66)
     return base
 
 
