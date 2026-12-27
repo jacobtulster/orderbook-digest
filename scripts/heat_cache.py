@@ -35,9 +35,25 @@ SOCCER = [
     "KXSERIEAGAME",
     "KXBUNDESLIGAGAME",
     "KXLIGUE1GAME",
-    "KXMLSGAME",
-    "KXUCLGAME",
+    "KXEREDIVISIEGAME",
+    "KXLIGAPORTUGALGAME",
     "KXBELGIANPLGAME",
+    "KXSCOTTISHPREMGAME",
+    "KXSUPERLIGGAME",
+    "KXSWISSLEAGUEGAME",
+    "KXAUTBUNDESGAME",
+    "KXDENSUPERLIGAGAME",
+    "KXALLSVENSKANGAME",
+    "KXELITESERIENGAME",
+    "KXMLSGAME",
+    "KXLIGAMXGAME",
+    "KXBRASILEIROGAME",
+    "KXARGPREMDIVGAME",
+    "KXSAUDIPLGAME",
+    "KXJLEAGUEGAME",
+    "KXKLEAGUEGAME",
+    "KXUCLGAME",
+    "KXUELGAME",
 ]
 BOARDS = {
     "NFL": ("football/nfl", ""),
@@ -320,7 +336,8 @@ POLY_SPORT = {
     "nfl": "NFL", "cfb": "NCAAF", "nba": "NBA", "cbb": "NCAAB", "nhl": "NHL", "mlb": "MLB", "wnba": "WNBA",
     "mls": "SOCCER", "epl": "SOCCER", "ucl": "SOCCER", "efl": "SOCCER", "elc": "SOCCER", "lal": "SOCCER",
     "laliga": "SOCCER", "sea": "SOCCER", "seriea": "SOCCER", "bun": "SOCCER", "bund": "SOCCER", "fl1": "SOCCER",
-    "bel": "SOCCER", "bel1": "SOCCER",
+    "bel": "SOCCER", "bel1": "SOCCER", "ere": "SOCCER", "por": "SOCCER", "scop": "SOCCER", "uel": "SOCCER",
+    "bra": "SOCCER", "arg": "SOCCER", "spl": "SOCCER",
 }
 
 NHL_NICK = {
