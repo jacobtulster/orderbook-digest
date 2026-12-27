@@ -1622,7 +1622,7 @@
       const label = canonicalName(name, labels);
       const id = label.toLowerCase();
       if (!id) return null;
-      if (!sides.has(id)) sides.set(id, { name: label, count: 0, moneyline: 0, spread: 0, other: 0, preCount: 0, lastTake: '' });
+      if (!sides.has(id)) sides.set(id, { name: label, count: 0, moneyline: 0, spread: 0, other: 0, preCount: 0, startCount: 0, lastTake: '' });
       return sides.get(id);
     };
     const ordered = alerts.slice().sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
@@ -1644,7 +1644,9 @@
       const side = sideOf(alert.team);
       if (!side || !alert.take) continue;
       side.count += 1;
-      if (cutoff != null && Date.parse(alert.ts) <= cutoff) side.preCount += 1;
+      const takenAt = Date.parse(alert.ts);
+      if (cutoff != null && takenAt <= cutoff) side.preCount += 1;
+      if (Number.isFinite(startMs) && takenAt <= startMs) side.startCount += 1;
       side.lastTake = alert.take;
       if (!first || String(alert.ts) < String(first.ts)) first = { take: alert.take, ts: alert.ts };
       if (alert.kind === 'moneyline') side.moneyline += 1;
@@ -1654,7 +1656,7 @@
     const ranked = [...sides.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
     if (!ranked.length) return null;
     const total = ranked.reduce((n, side) => n + side.count, 0);
-    return { sides: ranked, total, cutoff, locked: cutoff != null && Date.now() >= cutoff, first };
+    return { sides: ranked, total, cutoff, startMs: Number.isFinite(startMs) ? startMs : null, locked: cutoff != null && Date.now() >= cutoff, first };
   }
 
   function countSide(side, lead, pre, locked) {
@@ -1679,6 +1681,7 @@
       spread: 0,
       other: 0,
       preCount: 0,
+      startCount: 0,
       lastTake: '',
     }));
     if (sides.length < 2) return null;
@@ -2024,11 +2027,11 @@
     const dogBand = bands.find((band) => band.hi < 0) || bands.find((band) => band.hi <= 0 && band.lo < 0);
     const dog = dogBand && dogBand.pl != null ? dogBand.pl : dogWin;
     const favBands = bands.filter((band) => band.lo >= 1).sort((a, b) => a.lo - b.lo || a.hi - b.hi);
-    if (favBands.length < 2) return { gap: null, dog };
+    if (favBands.length < 2) return { gap: null, dog, close: null, beyond: null };
     const close = favBands[0];
     const beyond = favBands[favBands.length - 1];
     const gap = close.pl == null || beyond.pl == null ? null : close.pl - beyond.pl;
-    return { gap, dog };
+    return { gap, dog, close: close.pl, beyond: beyond.pl };
   }
 
   function boardRank(map) {
@@ -2041,19 +2044,49 @@
     return { ...rank, fav: bucketPl(scores, (score) => margin(score) > 0) };
   }
 
-  function countFor(board, name, pre) {
-    if (!board || !name) return 0;
+  function countValue(side, mode) {
+    if (!side) return 0;
+    if (mode === 'start') return side.startCount || 0;
+    if (mode === 'pre') return side.preCount || 0;
+    return side.count || 0;
+  }
+
+  function sideScore(side, name) {
+    if (!side || !name) return 0;
+    return Math.max(C.sideMatch(side.name, name), C.sideMatch(name, side.name));
+  }
+
+  function pairCounts(board, dogName, favName, mode) {
+    if (!board || !dogName || !favName) return { dog: 0, fav: 0 };
     let best = null;
-    let hit = 0;
-    for (const side of board.sides) {
-      const score = Math.max(C.sideMatch(side.name, name), C.sideMatch(name, side.name));
-      if (score > hit) {
-        hit = score;
-        best = side;
+    for (const dogSide of board.sides) {
+      for (const favSide of board.sides) {
+        if (dogSide === favSide) continue;
+        const dogHit = sideScore(dogSide, dogName);
+        const favHit = sideScore(favSide, favName);
+        if (dogHit < 0.5 || favHit < 0.5) continue;
+        const score = dogHit + favHit;
+        if (!best || score > best.score) {
+          best = { score, dog: countValue(dogSide, mode), fav: countValue(favSide, mode) };
+        }
       }
     }
-    if (!(hit >= 0.5) || !best) return 0;
-    return pre ? best.preCount : best.count;
+    if (best) return { dog: best.dog, fav: best.fav };
+    return { dog: 0, fav: 0 };
+  }
+
+  function ratingStartMs(game, board) {
+    const live = cacheLive(game) || heat.scores.get(game.key) || ((heat.maps.get(game.key) || {}).live) || null;
+    if (live && Number.isFinite(live.startMs)) return live.startMs;
+    if (Number.isFinite(game.startMs)) return game.startMs;
+    if (board && Number.isFinite(board.startMs)) return board.startMs;
+    return null;
+  }
+
+  function ratingsFrozen(game) {
+    if (gameStarted(game)) return true;
+    const start = ratingStartMs(game, null);
+    return Number.isFinite(start) && Date.now() >= start;
   }
 
   function gameStarted(game) {
@@ -2110,7 +2143,16 @@
     const fav = Number.isFinite(rank.fav) ? rank.fav : 0;
     const span = Math.abs(dog) + Math.abs(fav);
     if (!(span > 0) || dog === fav) return { dogScore: 0, favScore: 0 };
-    if (dog > fav) return { dogScore: (dog - fav) / span, favScore: 0 };
+    if (dog > fav) {
+      const close = rank.close;
+      const beyond = rank.beyond;
+      const steep = Number.isFinite(close) && Number.isFinite(beyond) && dog > close && close > beyond;
+      if (!steep) return { dogScore: Math.min(0.6, (dog - fav) / span), favScore: 0 };
+      const peak = Math.max(Math.abs(dog), Math.abs(close), Math.abs(beyond), 1);
+      const liftShare = Math.min(1, (dog - close) / peak);
+      const steepShare = Math.min(1, (close - beyond) / peak / 0.18);
+      return { dogScore: Math.min(1, 0.4 * liftShare + 0.6 * steepShare), favScore: 0 };
+    }
     return { dogScore: 0, favScore: (fav - dog) / span };
   }
 
@@ -2125,9 +2167,22 @@
       const map = pregameMap(game);
       const rank = boardRank(map);
       const board = boardCounts(game);
-      const pre = !!(board && (board.locked || gameStarted(game)));
-      const dogCount = map && map.fav ? countFor(board, map.fav.dog, pre) : 0;
-      const favCount = map && map.fav ? countFor(board, map.fav.name, pre) : 0;
+      const frozen = ratingsFrozen(game);
+      const startMs = ratingStartMs(game, board);
+      const mode = frozen ? 'start' : 'live';
+      if (frozen && board && Number.isFinite(startMs) && startMs !== board.startMs) {
+        for (const side of board.sides) side.startCount = 0;
+        for (const alert of game.alerts || []) {
+          if (!alert.take || !(Date.parse(alert.ts) <= startMs)) continue;
+          const label = String(alert.team || '').toLowerCase();
+          const side = board.sides.find((row) => row.name.toLowerCase() === label)
+            || board.sides.find((row) => sideScore(row, alert.team) >= 0.5);
+          if (side) side.startCount += 1;
+        }
+      }
+      const paired = map && map.fav ? pairCounts(board, map.fav.dog, map.fav.name, mode) : { dog: 0, fav: 0 };
+      const dogCount = paired.dog;
+      const favCount = paired.fav;
       const total = dogCount + favCount;
       const dogDisp = total ? Math.max(0, (dogCount - favCount) / total) : 0;
       const favDisp = total ? Math.max(0, (favCount - dogCount) / total) : 0;
@@ -2190,6 +2245,7 @@
       const rating = heat.ratings.get(game.key);
       if (!rating || rating.countSide !== side || rating.heatSide !== side) continue;
       if (rating.countScore == null || rating.heatScore == null) continue;
+      if (rating.countScore < 8 || rating.heatScore < 8) continue;
       const map = pregameMap(game);
       const fav = map && map.fav;
       if (!fav || !fav.name || !fav.dog) continue;

@@ -251,13 +251,13 @@ def game_started(row):
     state = ((row or {}).get("live") or {}).get("state")
     if state in ("in", "post"):
         return True
-    if state == "pre":
-        return False
     try:
         start = float((row or {}).get("startMs") or 0)
     except (TypeError, ValueError):
-        return False
-    return start > 0 and start <= time.time() * 1000
+        start = 0
+    if start > 0 and start <= time.time() * 1000:
+        return True
+    return False
 
 
 def attach_pregame(row, previous=None):
