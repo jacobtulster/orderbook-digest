@@ -2573,7 +2573,7 @@
     const dogPl = bucketPl(scores, (score) => margin(score) < 0);
     if (!Number.isFinite(favPl) || !Number.isFinite(dogPl)) return null;
     const gap = favPl - dogPl;
-    if (gap < 400000) return null;
+    if (gap < 375000) return null;
     return { side: 'FAV', name: fav.name, gap };
   }
 
