@@ -2166,6 +2166,50 @@
     return chips ? `<span class="heat-rates">${chips}</span>` : '';
   }
 
+  const TWO_WORD_NICKS = new Set([
+    'maple leafs', 'blue jackets', 'red wings', 'golden knights', 'trail blazers',
+    'white sox', 'red sox', 'blue jays',
+  ]);
+
+  function sideNick(name, sport) {
+    const label = pretty(String(name || '').replace(/\s+/g, ' ').trim());
+    const parts = label.split(' ').filter(Boolean);
+    if (parts.length < 2) return label;
+    const key = sportKey(sport);
+    if (key === 'NCAAF' || key === 'NCAAB' || key === 'SOCCER') return label;
+    const tail = parts.slice(-2).join(' ');
+    if (TWO_WORD_NICKS.has(tail.toLowerCase())) return tail;
+    const nick = parts[parts.length - 1];
+    return nick.length <= 2 ? label : nick;
+  }
+
+  function ratingPairs(side) {
+    const rows = [];
+    for (const game of visibleGames()) {
+      if (heat.diamondSport !== 'all' && sportKey(game.sport) !== heat.diamondSport) continue;
+      const rating = heat.ratings.get(game.key);
+      if (!rating || rating.countSide !== side || rating.heatSide !== side) continue;
+      if (rating.countScore == null || rating.heatScore == null) continue;
+      const map = pregameMap(game);
+      const fav = map && map.fav;
+      if (!fav || !fav.name || !fav.dog) continue;
+      rows.push({
+        name: sideNick(side === 'DOG' ? fav.dog : fav.name, game.sport),
+        countScore: rating.countScore,
+        heatScore: rating.heatScore,
+        rank: Math.min(rating.countScore, rating.heatScore) * 20 + rating.countScore + rating.heatScore,
+      });
+    }
+    return rows.sort((a, b) => b.rank - a.rank || a.name.localeCompare(b.name));
+  }
+
+  function ratingListHtml(side) {
+    const rows = ratingPairs(side);
+    if (!rows.length) return '';
+    const label = side === 'DOG' ? 'Pings and heat map both dog' : 'Pings and heat map both favorite';
+    return `<ul class="diamond-rates ${side === 'DOG' ? 'dog' : 'fav'}" aria-label="${label}">${rows.map((row) => `<li><b>${esc(row.name)}</b> <span>${side} ${row.countScore}/10</span> <span>${side} ${row.heatScore}/10</span></li>`).join('')}</ul>`;
+  }
+
   function gameFinal(game) {
     const live = ((heat.maps.get(game.key) || {}).live) || heat.scores.get(game.key);
     return !!(live && live.state === 'post');
@@ -2529,17 +2573,23 @@
     </div>` : '';
     return `<section class="diamond-card">
       ${rows.length ? `<div class="diamond-stage">
-        <div class="diamond-summary">
-          <button type="button" class="diamond-total ${result < 0 ? 'down' : 'up'}" data-diamond-sport="all" aria-label="Book results ${esc(bookMoney(result))}. Show all sports.">${bookMoney(result)}</button>
-          ${worst == null ? '' : `<div class="diamond-worst-wrap">
-            <button type="button" class="diamond-worst ${worst < 0 ? 'down' : 'up'}" aria-describedby="diamond-worst-tip">Worst case ${bookMoney(worst)}</button>
-            <div class="diamond-worst-tip" id="diamond-worst-tip" role="tooltip">
-              <p>Worst result for each unfinished game</p>
-              <ul>${worstLeft.map((row) => `<li><span>${esc(row.label)}</span><b>${esc(row.scenario)}</b><strong class="${row.pl < 0 ? 'down' : 'up'}">${bookMoney(row.pl)}</strong></li>`).join('')}</ul>
-            </div>
-          </div>`}
+        <div class="diamond-side diamond-side-left">
+          <div class="diamond-summary">
+            <button type="button" class="diamond-total ${result < 0 ? 'down' : 'up'}" data-diamond-sport="all" aria-label="Book results ${esc(bookMoney(result))}. Show all sports.">${bookMoney(result)}</button>
+            ${worst == null ? '' : `<div class="diamond-worst-wrap">
+              <button type="button" class="diamond-worst ${worst < 0 ? 'down' : 'up'}" aria-describedby="diamond-worst-tip">Worst case ${bookMoney(worst)}</button>
+              <div class="diamond-worst-tip" id="diamond-worst-tip" role="tooltip">
+                <p>Worst result for each unfinished game</p>
+                <ul>${worstLeft.map((row) => `<li><span>${esc(row.label)}</span><b>${esc(row.scenario)}</b><strong class="${row.pl < 0 ? 'down' : 'up'}">${bookMoney(row.pl)}</strong></li>`).join('')}</ul>
+              </div>
+            </div>`}
+          </div>
+          ${ratingListHtml('DOG')}
         </div>
-        <ul class="diamond-sports-pl">${bySport.map((row) => `<li><button type="button" class="diamond-sport${heat.diamondSport === row.sport ? ' on' : ''}" data-diamond-sport="${esc(row.sport)}">${esc(sportName(row.sport))} <span class="${row.result < 0 ? 'down' : 'up'}">${bookMoney(row.result)}</span></button></li>`).join('')}</ul>
+        <div class="diamond-side diamond-side-right">
+          <ul class="diamond-sports-pl">${bySport.map((row) => `<li><button type="button" class="diamond-sport${heat.diamondSport === row.sport ? ' on' : ''}" data-diamond-sport="${esc(row.sport)}">${esc(sportName(row.sport))} <span class="${row.result < 0 ? 'down' : 'up'}">${bookMoney(row.result)}</span></button></li>`).join('')}</ul>
+          ${ratingListHtml('FAV')}
+        </div>
         <svg viewBox="0 -50 1000 1100" class="diamond-svg" role="group" aria-label="Finished games by money won or lost">
           <path d="M500 60L720 280L500 500L280 280Z" fill="var(--diamond-win)" fill-opacity="0.16"></path>
           <path d="M280 280L500 500L280 720L60 500Z" fill="var(--diamond-win)" fill-opacity="0.07"></path>
@@ -2549,14 +2599,14 @@
           <path d="M280 280L720 720M720 280L280 720" stroke="var(--line)" stroke-width="2" stroke-dasharray="8 8"></path>
           <g font-size="26" font-weight="700">
             <text x="500" y="-18" text-anchor="middle" fill="var(--diamond-win)">BIG WINS</text>
-            <text x="12" y="300" fill="var(--diamond-win)">SMALL WINS</text>
-            <text x="988" y="300" text-anchor="end" fill="var(--diamond-loss)">BIG LOSSES</text>
+            <text x="12" y="640" fill="var(--diamond-win)">SMALL WINS</text>
+            <text x="988" y="640" text-anchor="end" fill="var(--diamond-loss)">BIG LOSSES</text>
             <text x="500" y="990" text-anchor="middle" fill="var(--diamond-loss)">SMALL LOSSES</text>
           </g>
           <g font-size="18" fill="var(--muted)">
             <text x="500" y="6" text-anchor="middle">Book won · heavy money</text>
-            <text x="12" y="324">up to +${esc(bookCash(maxAbs))}</text>
-            <text x="988" y="324" text-anchor="end">up to ${esc(bookCash(maxBet))} bet</text>
+            <text x="12" y="664">up to +${esc(bookCash(maxAbs))}</text>
+            <text x="988" y="664" text-anchor="end">up to ${esc(bookCash(maxBet))} bet</text>
             <text x="500" y="1014" text-anchor="middle">Book lost · lighter money</text>
           </g>
           <g font-size="22" font-weight="700" fill="var(--muted)" text-anchor="middle">
@@ -2583,13 +2633,13 @@
   function render() {
     if (!grid) return;
     if (note) note.textContent = heat.status;
-    renderDiamond();
     rateGames(heat.games.filter((game) => {
       if (!soccerSport(game.sport)) return true;
       const map = heat.maps.get(game.key);
       if (!map || map.error) return false;
       return peakSquare(map) >= SOCCER_SQUARE;
     }));
+    renderDiamond();
     renderHeatSports();
     const games = tileGames();
     if (!games.length) {

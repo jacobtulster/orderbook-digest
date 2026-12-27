@@ -1018,16 +1018,62 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
   position: relative;
   width: 100%;
 }
-.diamond-summary {
+.diamond-side {
   position: absolute;
   top: 2%;
-  left: 1%;
   z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 26%;
+  max-height: 58%;
+  pointer-events: none;
+}
+.diamond-side-left {
+  left: 1%;
+  align-items: flex-start;
+}
+.diamond-side-right {
+  right: 1%;
+  align-items: flex-end;
+}
+.diamond-summary {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
+  pointer-events: auto;
 }
+.diamond-rates {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-width: 100%;
+  max-height: min(240px, 28vh);
+  overflow: auto;
+  pointer-events: auto;
+}
+.diamond-side-right .diamond-rates {
+  align-items: flex-end;
+  text-align: right;
+}
+.diamond-rates li {
+  font-size: clamp(10px, 1.05vw, 13px);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  white-space: nowrap;
+  text-shadow: 0 2px 12px rgba(11, 15, 20, 0.92);
+}
+.diamond-rates b {
+  color: var(--text);
+  font-weight: 800;
+}
+.diamond-rates.dog span { color: #ff9f1c; }
+.diamond-rates.fav span { color: #1fd1ff; }
 .diamond-total {
   margin: 0;
   padding: 0;
@@ -1112,10 +1158,6 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
   text-align: center;
 }
 .diamond-sports-pl {
-  position: absolute;
-  top: 2.4%;
-  right: 1%;
-  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -1123,7 +1165,8 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
   list-style: none;
   padding: 0;
   margin: 0;
-  max-width: 28%;
+  max-width: 100%;
+  pointer-events: auto;
 }
 .diamond-sport {
   border: 1px solid var(--line);
@@ -1185,14 +1228,36 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
     flex-direction: column;
     align-items: center;
   }
+  .diamond-side,
   .diamond-summary,
   .diamond-sports-pl {
     position: static;
     max-width: none;
+    max-height: none;
   }
+  .diamond-side {
+    width: 100%;
+    pointer-events: auto;
+  }
+  .diamond-side-left { order: 0; align-items: center; }
+  .diamond-side-right { order: 1; align-items: center; }
   .diamond-summary {
-    order: 0;
     align-items: center;
+  }
+  .diamond-rates {
+    width: 100%;
+    align-items: center;
+    text-align: center;
+    overflow: visible;
+  }
+  .diamond-side-right .diamond-rates {
+    align-items: center;
+    text-align: center;
+  }
+  .diamond-rates li {
+    white-space: normal;
+    text-shadow: none;
+    font-size: 13px;
   }
   .diamond-total {
     font-size: clamp(28px, 9vw, 36px);
@@ -1204,8 +1269,8 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
     transform: translateX(-50%);
   }
   .diamond-sports-pl {
-    order: 1;
     flex-direction: row;
+    flex-wrap: wrap;
     justify-content: center;
     margin: 6px 0 4px;
     gap: 6px;
