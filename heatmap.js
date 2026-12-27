@@ -2599,6 +2599,8 @@
 
   function collegeGameOk(game) {
     if (sportKey(game.sport) !== 'NCAAB') return true;
+    const day = gameDay(game);
+    if (!day || day !== slateDate(Date.now())) return false;
     const live = gameLive(game);
     if (!live || live.awayActive == null || live.homeActive == null) return false;
     return live.awayActive !== false && live.homeActive !== false;
