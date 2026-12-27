@@ -2168,10 +2168,13 @@
     return side === 'FAV' ? top.pl - mid.pl : mid.pl - top.pl;
   }
 
-  function capFlatTen(score, map, side) {
+  function capFlatTen(score, map, side, sport) {
     if (score !== 10) return score;
     const gap = leftColumnGap(map, side);
-    return gap != null && gap >= 200000 ? 10 : 9;
+    const need = sportKey(sport) === 'NHL' ? 80000 : 200000;
+    if (gap != null && gap >= need) return 10;
+    if (gap != null && gap > 0) return 8;
+    return 6;
   }
 
   function rateGames(games) {
@@ -2204,7 +2207,7 @@
       const heatReady = !!(heatScorePair && (heatScorePair.dogScore > 0 || heatScorePair.favScore > 0));
       const heatSide = heatReady ? pickSide(heatScorePair.dogScore, heatScorePair.favScore) : '';
       const rawHeat = heatReady ? outOfTen(heatSide === 'DOG' ? heatScorePair.dogScore : heatScorePair.favScore) : null;
-      const heatScore = capFlatTen(rawHeat, map, heatSide);
+      const heatScore = capFlatTen(rawHeat, map, heatSide, game.sport);
       const countSide = counted ? pickSide(dogDisp, favDisp) : '';
       const countScore = countSide === 'DOG' ? dogDisp : favDisp;
       if (!heatReady && !counted) continue;
