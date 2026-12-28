@@ -82,7 +82,7 @@ def snapshot():
 
 
 def snapshot_bytes():
-    return json.dumps(snapshot()).encode("utf-8")
+    return json.dumps(snapshot(), separators=(",", ":")).encode("utf-8")
 
 
 def get(url, tries=6):
@@ -1170,7 +1170,7 @@ def publish(games, building):
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     tmp = OUT + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh)
+        json.dump(payload, fh, separators=(",", ":"))
     os.replace(tmp, OUT)
     with _lock:
         _state.clear()
@@ -1191,7 +1191,7 @@ def write_live(games, boards):
     os.makedirs(os.path.dirname(LIVE), exist_ok=True)
     tmp = LIVE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh)
+        json.dump(payload, fh, separators=(",", ":"))
     os.replace(tmp, LIVE)
     return payload
 

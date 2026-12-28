@@ -276,6 +276,9 @@ h1 {
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 8px 10px 7px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
+  contain: layout paint style;
 }
 
 .card.finished {

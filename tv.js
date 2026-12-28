@@ -28,6 +28,11 @@
     }
   }
 
+  async function boardJson(sport, date) {
+    if (C.fetchBoard) return C.fetchBoard(sport, date);
+    return getJson(C.scoreboardUrl(sport, date));
+  }
+
   function halves(game) {
     const parts = String(game.matchup || '').split(/\s+vs\.?\s+/i);
     return parts.length === 2 ? { away: parts[0].trim(), home: parts[1].trim() } : null;
@@ -84,8 +89,9 @@
   async function eventsFor(sport, startMs) {
     if (!C.BOARDS[sport] || !Number.isFinite(startMs)) return [];
     const events = [];
-    for (const date of C.datesFor(startMs)) {
-      const json = await getJson(C.scoreboardUrl(sport, date));
+    const dates = C.datesFor(startMs);
+    const jsons = await Promise.all(dates.map((date) => boardJson(sport, date)));
+    for (const json of jsons) {
       if (json) events.push(...C.parseEvents(json));
     }
     return events;

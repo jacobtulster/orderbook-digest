@@ -245,14 +245,20 @@ function sortGames(games) {
   return copy;
 }
 
+let lastSportsHtml = '';
+let lastBoardHtml = '';
+
 function renderSports() {
   const sports = [...new Set(boardGames().map((g) => g.sport).filter(Boolean))].sort();
   const chips = ['all', ...sports];
-  els.sports.innerHTML = chips.map((sport) => {
+  const html = chips.map((sport) => {
     const label = sport === 'all' ? 'All sports' : sport;
     const on = state.sport === sport ? ' on' : '';
     return `<button type="button" class="chip${on}" data-sport="${sport}">${label}</button>`;
   }).join('');
+  if (html === lastSportsHtml) return;
+  lastSportsHtml = html;
+  els.sports.innerHTML = html;
 }
 
 function sideHtml(side, lead) {
@@ -501,15 +507,22 @@ function render() {
   }
 
   if (!ordered.length) {
-    els.games.innerHTML = `<div class="empty">No games in the next 24 hours match these filters.</div>`;
+    const empty = `<div class="empty">No games in the next 24 hours match these filters.</div>`;
+    if (empty !== lastBoardHtml) {
+      lastBoardHtml = empty;
+      els.games.innerHTML = empty;
+    }
     return;
   }
 
-  els.games.innerHTML = [
+  const html = [
     sectionHtml('Incoming picks', `${incoming.length} still to start`, incoming, false),
     sectionHtml('Live now', `${live.length} in progress`, live, false),
     sectionHtml('Finished games', `${finished.length} already played`, finished, true),
   ].join('');
+  if (html === lastBoardHtml) return;
+  lastBoardHtml = html;
+  els.games.innerHTML = html;
 }
 
 function setLive(stateName, label) {
@@ -522,6 +535,9 @@ function applyDigest(data) {
   state.backfill = data.backfill || null;
   state.updatedAt = data.updatedAt;
   lastDigestOk = Date.now();
+  window.OrderbookFeed = window.OrderbookFeed || {};
+  window.OrderbookFeed.data = data;
+  window.OrderbookFeed.at = lastDigestOk;
   els.updatedAt.textContent = state.updatedAt ? `Updated ${ago(state.updatedAt)}` : 'Updated';
   if (state.backfill && state.backfill.state === 'running') setLive('loading', 'Loading history');
   else setLive('live', 'Live');
@@ -564,7 +580,7 @@ async function loadDigest() {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 45000);
     try {
-      const res = await fetch(`${FEED}/digest?t=${Date.now()}`, { cache: 'no-store', signal: controller.signal });
+      const res = await fetch(`${FEED}/digest`, { cache: 'no-store', signal: controller.signal });
       if (!res.ok) throw new Error(`Feed ${res.status}`);
       const data = await res.json();
       applyDigest(data);
@@ -627,9 +643,11 @@ function wakeLive() {
   if (window.heatTab && window.heatTab.wake) window.heatTab.wake();
 }
 
+let searchTimer = 0;
 els.search.addEventListener('input', () => {
   state.query = els.search.value;
-  render();
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(render, 80);
 });
 
 els.sort.addEventListener('change', () => {
@@ -671,6 +689,9 @@ async function loadWithRetry(attempt) {
     els.statusLine.textContent = `Could not reach the live feed (${err.message}).`;
   }
 }
+
+window.OrderbookFeed = window.OrderbookFeed || { data: null, at: 0 };
+window.OrderbookFeed.load = loadDigest;
 
 loadWithRetry(0);
 connectLive();

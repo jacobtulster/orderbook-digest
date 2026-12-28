@@ -6,9 +6,9 @@
   const FEED = 'https://orderbook-pings.fly.dev';
   const GAMMA = 'https://gamma-api.polymarket.com';
   const POLY = 'https://data-api.polymarket.com/v2';
-  const TRADE_MS = 8000;
-  const SCORE_MS = 12000;
-  const DIGEST_MS = 15000;
+  const TRADE_MS = 45000;
+  const SCORE_MS = 20000;
+  const DIGEST_MS = 30000;
   const POOL = 4;
 
   const SERIES = {
@@ -121,14 +121,29 @@
   const pct = (n) => `${Math.round((Number(n) || 0) * 1000) / 10}%`.replace('.0%', '%');
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const idle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-  async function getJson(url, tries = 5) {
+  function heatVisible() {
+    return !!(view && !view.hidden);
+  }
+
+  async function snapshotTag(url) {
+    try {
+      const res = await fetch(url, { method: 'HEAD', cache: 'no-cache' });
+      if (!res.ok) return '';
+      return res.headers.get('ETag') || res.headers.get('Last-Modified') || '';
+    } catch {
+      return '';
+    }
+  }
+
+  async function getJson(url, tries = 5, cacheMode = 'no-store') {
     let last = null;
     for (let i = 0; i < tries; i += 1) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 50000);
       try {
-        const res = await fetch(url, { cache: 'no-store', signal: controller.signal });
+        const res = await fetch(url, { cache: cacheMode, signal: controller.signal });
         if (res.status === 429) {
           await sleep(1400 * (i + 1));
           continue;
@@ -207,40 +222,47 @@
     });
   }
 
+  function indexBooks(snap) {
+    const byKey = new Map();
+    for (const row of (snap && snap.games) || []) {
+      if (row && row.key) byKey.set(row.key, row);
+    }
+    if (snap) snap._byKey = byKey;
+    return snap;
+  }
+
   function cacheBooks(game) {
-    const snap = heat.bookCache;
-    if (!snap || !Array.isArray(snap.games)) return [];
-    const row = snap.games.find((g) => g.key === game.key)
-      || snap.games.find((g) => sameMatch(game, g));
+    const row = cacheRow(game);
     if (!row) return [];
     if (Number.isFinite(row.startMs) && !Number.isFinite(game.startMs)) game.startMs = row.startMs;
     return hydrateBooks(game, row.books);
   }
 
   async function loadLiveCache() {
-    const urls = [`heat/live.json?t=${Date.now()}`];
-    if (!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
-      urls.push(`https://raw.githubusercontent.com/jacobtulster/orderbook-digest/main/heat/live.json?t=${Date.now()}`);
+    if (heat.liveCache && await snapshotTag('heat/live.json') === heat.liveTag && heat.liveTag) {
+      return heat.liveCache;
     }
-    let best = heat.liveCache || null;
-    for (const url of urls) {
-      try {
-        const snap = await getJson(url, 1);
-        if (!snap || !snap.games) continue;
+    try {
+      const snap = await getJson('heat/live.json', 2, 'no-cache');
+      if (snap && snap.games) {
         const nextAt = Date.parse(snap.updatedAt || '') || 0;
-        const bestAt = Date.parse((best && best.updatedAt) || '') || 0;
-        if (!best || nextAt >= bestAt) best = snap;
-      } catch { /* live scores are optional until the publisher writes them */ }
-    }
-    if (best) heat.liveCache = best;
+        const bestAt = Date.parse((heat.liveCache && heat.liveCache.updatedAt) || '') || 0;
+        if (!heat.liveCache || nextAt >= bestAt) heat.liveCache = snap;
+        heat.liveTag = await snapshotTag('heat/live.json') || heat.liveTag || snap.updatedAt || '1';
+      }
+    } catch { /* live scores are optional until the publisher writes them */ }
     return heat.liveCache || null;
   }
 
   async function loadBookCache() {
+    if (heat.bookCache && heat.bookTag && await snapshotTag('heat/books.json') === heat.bookTag) {
+      return heat.bookCache;
+    }
     try {
-      const snap = await getJson(`heat/books.json?t=${Date.now()}`, 1);
+      const snap = await getJson('heat/books.json', 2, 'no-cache');
       if (snap && Array.isArray(snap.games)) {
-        heat.bookCache = snap;
+        heat.bookCache = indexBooks(snap);
+        heat.bookTag = await snapshotTag('heat/books.json') || snap.updatedAt || '1';
         return snap;
       }
     } catch { /* cache is optional away from the local server */ }
@@ -1607,7 +1629,7 @@
   function cacheRow(game) {
     const snap = heat.bookCache;
     if (!snap || !Array.isArray(snap.games)) return null;
-    return snap.games.find((g) => g.key === game.key)
+    return (snap._byKey && snap._byKey.get(game.key))
       || snap.games.find((g) => sameMatch(game, g))
       || null;
   }
@@ -1625,10 +1647,16 @@
     const key = `${sport}|${date}`;
     if (scoreboards.has(key)) return scoreboards.get(key);
     const pending = (async () => {
-      for (const url of scoreboardFetchUrls(sport, date)) {
-        const join = url.includes('?') ? '&' : '?';
+      if (C.fetchBoard) {
         try {
-          const data = await getJson(`${url}${join}_=${Date.now()}`, 2);
+          const data = await C.fetchBoard(sport, date);
+          const events = C.parseEvents(data);
+          if (events.length) return events;
+        } catch { /* fall through to the host loop */ }
+      }
+      for (const url of scoreboardFetchUrls(sport, date)) {
+        try {
+          const data = await getJson(url, 2, 'default');
           const events = C.parseEvents(data);
           if (events.length) return events;
         } catch { /* try the next ESPN host */ }
@@ -2133,12 +2161,20 @@
   async function loadFourcaster(league, sport) {
     const hit = heat.fourcaster.get(league);
     if (hit && Date.now() - hit.at < 60000) return hit.games;
+    if (heat.fourcasterBlocked && Date.now() - heat.fourcasterBlocked < 5 * 60000) return [];
     let data;
     try {
       const res = await fetch(fourcasterUrl(league, sport), { cache: 'no-store' });
-      if (!res.ok) return [];
+      if (!res.ok) {
+        if (res.status === 403 || res.status === 401) heat.fourcasterBlocked = Date.now();
+        heat.fourcaster.set(league, { at: Date.now(), games: [] });
+        return [];
+      }
       data = await res.json();
-    } catch { return []; }
+    } catch {
+      heat.fourcaster.set(league, { at: Date.now(), games: [] });
+      return [];
+    }
     const games = (((data || {}).data || {}).games) || [];
     heat.fourcaster.set(league, { at: Date.now(), games });
     return games;
@@ -2176,17 +2212,16 @@
 
   async function fourcasterSlate() {
     const out = [];
+    const jobs = [];
     for (const row of US_LEAGUES) {
       for (const league of [row.league, `${row.league}-LIVE`]) {
-        try {
-          const games = await loadFourcaster(league, row.kind);
-          for (const raw of games) {
-            const game = fromFourcaster(raw, row.sport);
-            if (game) mergeGame(out, game);
-          }
-        } catch {
-          /* league can be empty or blocked */
-        }
+        jobs.push(loadFourcaster(league, row.kind).then((games) => ({ games, sport: row.sport })).catch(() => ({ games: [], sport: row.sport })));
+      }
+    }
+    for (const pack of await Promise.all(jobs)) {
+      for (const raw of pack.games) {
+        const game = fromFourcaster(raw, pack.sport);
+        if (game) mergeGame(out, game);
       }
     }
     return out;
@@ -3073,7 +3108,7 @@
   }
 
   function renderDiamond() {
-    if (!diamond) return;
+    if (!diamond || !heatVisible()) return;
     const html = diamondHtml();
     if (html === lastDiamondHtml) return;
     const keepTip = !!(diamond.querySelector('.diamond-worst-wrap:focus-within'));
@@ -3087,6 +3122,10 @@
 
   function render(force) {
     if (!grid) return;
+    if (!force && !heatVisible()) {
+      if (note) note.textContent = heat.status;
+      return;
+    }
     if (!force && scrollHeld() && grid.childElementCount) {
       if (note) note.textContent = heat.status;
       queueRender();
@@ -3114,8 +3153,20 @@
     await refreshSlate();
   }
 
+  async function digestPayload() {
+    const feed = window.OrderbookFeed;
+    if (feed && feed.data && Date.now() - (feed.at || 0) < 10000) return feed.data;
+    if (feed && typeof feed.load === 'function') {
+      try {
+        await feed.load();
+        if (feed.data) return feed.data;
+      } catch { /* fall through to a direct fetch */ }
+    }
+    return getJson(`${FEED}/digest?t=${Date.now()}`);
+  }
+
   async function refreshSlate() {
-    const data = await getJson(`${FEED}/digest?t=${Date.now()}`);
+    const data = await digestPayload();
     const digest = groupDigest(data.alerts);
     const games = heat.games.slice();
     for (const game of digest) {
@@ -3133,10 +3184,36 @@
     heat.slateNote = `${us.length} US games from 4casters · ${kalshiUs.length} US games from Kalshi · soccer squares $100K+`;
   }
 
+  function sameLiveStamp(a, b) {
+    if (!a && !b) return true;
+    if (!a || !b) return false;
+    return a.state === b.state && a.away === b.away && a.home === b.home
+      && String(a.clock || '') === String(b.clock || '')
+      && String(a.detail || '') === String(b.detail || '');
+  }
+
   async function paintFromCache() {
     const snap = await loadBookCache();
-    await loadLiveCache();
+    const liveSnap = await loadLiveCache();
     if (!snap) return false;
+    const liveAt = (liveSnap && liveSnap.updatedAt) || '';
+    if (heat.bookAt === snap.updatedAt && heat.primed.size) {
+      if (heat.liveAt !== liveAt) {
+        heat.liveAt = liveAt;
+        for (const game of heat.games) {
+          const books = heat.gameBooks.get(game.key);
+          if (!books || !books.length) continue;
+          const live = rememberLive(game, cacheLive(game));
+          const prev = heat.maps.get(game.key);
+          if (prev && !prev.error && sameLiveStamp(prev.live, live)) continue;
+          try { heat.maps.set(game.key, buildMap(game, books, live)); } catch { /* keep the last good map */ }
+        }
+        render();
+      }
+      return true;
+    }
+    heat.bookAt = snap.updatedAt || '';
+    heat.liveAt = liveAt;
     for (const row of snap.games || []) {
       mergeGame(heat.games, {
         key: row.key,
@@ -3147,6 +3224,7 @@
         source: 'cache',
       });
     }
+    let built = 0;
     for (const game of heat.games) {
       const books = cacheBooks(game);
       if (!books.length) {
@@ -3163,6 +3241,8 @@
       } catch (err) {
         heat.maps.set(game.key, { error: err.message || 'Could not build this map' });
       }
+      built += 1;
+      if (built % 5 === 0) await idle();
     }
     heat.updatedAt = Date.now();
     const ready = listedGames().filter((game) => {
@@ -3173,7 +3253,17 @@
       ? `Counting house books · ${snap.ready || 0}/${snap.total || 0} ready · stays open, no reload`
       : `Live house map · ${ready} games · Kalshi + Polymarket · updated ${new Date(heat.updatedAt).toLocaleTimeString()} · stays open, no reload`;
     render();
-    refreshScores().catch(() => {});
+    if (!heat.scoredOnce) {
+      heat.scoredOnce = true;
+      refreshScores().catch(() => {});
+    }
+    let warmed = 0;
+    for (const game of heat.games) {
+      pregameMap(game);
+      warmed += 1;
+      if (warmed % 5 === 0) await idle();
+    }
+    if (heatVisible()) render();
     return true;
   }
 
@@ -3228,7 +3318,6 @@
     heat.scoring = true;
     try {
     await loadLiveCache();
-    scoreboards.clear();
     const jobs = [];
     for (const game of heat.games) {
       if (!C.BOARDS[game.sport]) continue;
@@ -3249,13 +3338,17 @@
       };
       return rank(a) - rank(b);
     });
+    let built = 0;
     for (const game of order) {
       const books = heat.gameBooks.get(game.key);
       if (!books || !books.length) continue;
       try {
-        const live = await espnLive(game);
-        heat.maps.set(game.key, buildMap(game, books, live || rememberLive(game, cacheLive(game))));
+        const live = await espnLive(game) || rememberLive(game, cacheLive(game));
+        const prev = heat.maps.get(game.key);
+        if (prev && !prev.error && sameLiveStamp(prev.live, live)) continue;
+        heat.maps.set(game.key, buildMap(game, books, live));
       } catch { /* keep the last good map */ }
+      if (built++ % 5 === 0) await idle();
     }
     render();
     } finally {
@@ -3264,22 +3357,22 @@
   }
 
   async function refreshDigestGames() {
-    const data = await getJson(`${FEED}/digest?t=${Date.now()}`);
-    const games = [];
+    const data = await digestPayload();
     for (const game of groupDigest(data.alerts)) {
       game.pregameLine = digestSpread(game);
-      games.push(game);
+      mergeGame(heat.games, game);
     }
-    heat.games = games.sort((a, b) => (a.startMs || 0) - (b.startMs || 0));
+    heat.games.sort((a, b) => (a.startMs || 0) - (b.startMs || 0));
   }
 
   async function boot() {
     try {
+      heat.status = 'Loading house heat maps…';
+      render();
+      await refreshMaps();
       await refreshDigestGames();
       render();
-      const maps = refreshMaps();
-      refreshSlate().then(() => refreshMaps()).catch(() => {});
-      await maps;
+      refreshSlate().then(() => render()).catch(() => {});
     } catch (err) {
       heat.status = `Could not load the heat map (${err.message})`;
       render();
@@ -3350,29 +3443,35 @@
   }
 
   function wake() {
-    if (document.hidden) return;
+    if (document.hidden || !heat.started) return;
     pulse();
     refreshScores().catch(() => {});
   }
 
+  function startHeat() {
+    if (heat.started) return;
+    heat.started = true;
+    boot();
+  }
+
   window.heatTab = {
     show() {
+      startHeat();
       render(true);
-      if (!heat.games.length) boot();
     },
     wake,
   };
 
   setInterval(() => {
-    if (document.hidden) return;
+    if (document.hidden || !heat.started) return;
     refreshMaps().catch(() => {});
   }, TRADE_MS);
   setInterval(() => {
-    if (document.hidden) return;
+    if (document.hidden || !heat.started) return;
     refreshScores().catch(() => {});
   }, SCORE_MS);
   setInterval(() => {
-    if (document.hidden) return;
+    if (document.hidden || !heat.started) return;
     refreshSlate().then(render).catch(() => {});
   }, DIGEST_MS);
   document.addEventListener('visibilitychange', wake);
@@ -3383,5 +3482,7 @@
   window.addEventListener('touchmove', holdScroll, { passive: true });
   window.addEventListener('wheel', holdScroll, { passive: true });
 
-  boot();
+  if (location.hash === '#heat') startHeat();
+  else if (typeof requestIdleCallback === 'function') requestIdleCallback(() => startHeat(), { timeout: 1400 });
+  else setTimeout(startHeat, 500);
 })();

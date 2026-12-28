@@ -237,8 +237,35 @@
     return `https://site.api.espn.com/apis/site/v2/sports/${BOARDS[sport][0]}/summary?event=${id}`;
   }
 
+  function scoreboardFetchUrls(sport, date) {
+    const url = scoreboardUrl(sport, date);
+    if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
+      return [`${location.origin}/proxy/espn?u=${encodeURIComponent(url)}`];
+    }
+    const web = url.replace('https://site.api.espn.com/', 'https://site.web.api.espn.com/');
+    return web === url ? [url] : [web, url];
+  }
+
+  const boards = new Map();
+  async function fetchBoard(sport, date) {
+    const key = `${sport}|${date}`;
+    if (boards.has(key)) return boards.get(key);
+    const pending = (async () => {
+      for (const url of scoreboardFetchUrls(sport, date)) {
+        try {
+          const res = await fetch(url);
+          if (!res.ok) continue;
+          return await res.json();
+        } catch { /* try the next ESPN host */ }
+      }
+      return null;
+    })();
+    boards.set(key, pending);
+    return pending;
+  }
+
   return {
     BOARDS, norm, tokens, overlap, sideMatch, codeMatch, etDate, scoreboardUrl, summaryUrl,
-    parseEvents, parseOdds, parseBroadcasts, datesFor, matchEvent, resultFrom,
+    parseEvents, parseOdds, parseBroadcasts, datesFor, matchEvent, resultFrom, fetchBoard,
   };
 }));

@@ -483,7 +483,7 @@
     roi.loaded = true;
     buildModel();
     render();
-    if (await gradeLive()) {
+    if (location.hash === '#roi' && await gradeLive()) {
       buildModel();
       render();
     }
@@ -528,6 +528,11 @@
   window.roiTab = {
     show() {
       render();
+      gradeLive().then((changed) => {
+        if (!changed) return;
+        buildModel();
+        render();
+      }).catch(() => {});
     },
     refresh: load,
   };
@@ -538,7 +543,7 @@
     if (Date.now() - lastLoad >= 5 * 60000) {
       lastLoad = Date.now();
       load();
-    } else if (await gradeLive()) {
+    } else if (location.hash === '#roi' && await gradeLive()) {
       buildModel();
       render();
     }

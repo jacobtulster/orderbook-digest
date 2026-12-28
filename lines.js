@@ -25,6 +25,11 @@
     }
   }
 
+  async function boardJson(sport, date) {
+    if (C.fetchBoard) return C.fetchBoard(sport, date);
+    return getJson(C.scoreboardUrl(sport, date), boards, BOARD_TTL);
+  }
+
   function halves(game) {
     const parts = String(game.matchup || '').split(/\s+vs\.?\s+/i);
     return parts.length === 2 ? { away: parts[0].trim(), home: parts[1].trim() } : null;
@@ -34,8 +39,9 @@
     const names = halves(game);
     if (!names || !C.BOARDS[game.sport] || !Number.isFinite(game.startMs)) return null;
     const events = [];
-    for (const date of C.datesFor(game.startMs)) {
-      const json = await getJson(C.scoreboardUrl(game.sport, date), boards, BOARD_TTL);
+    const dates = C.datesFor(game.startMs);
+    const boardsForGame = await Promise.all(dates.map((date) => boardJson(game.sport, date)));
+    for (const json of boardsForGame) {
       if (json) events.push(...C.parseEvents(json));
     }
     const hit = C.matchEvent({ ...names, start: game.startMs }, events);
@@ -95,14 +101,25 @@
     if (running || Date.now() - lastRun < BOARD_TTL) return;
     lastRun = Date.now();
     running = (async () => {
+      const bySport = new Map();
       for (const game of games) {
+        if (!C.BOARDS[game.sport] || !Number.isFinite(game.startMs)) continue;
+        if (!bySport.has(game.sport)) bySport.set(game.sport, []);
+        bySport.get(game.sport).push(game);
+      }
+      await Promise.all([...bySport.entries()].map(async ([sport, list]) => {
+        const dates = new Set();
+        for (const game of list) for (const date of C.datesFor(game.startMs)) dates.add(date);
+        await Promise.all([...dates].map((date) => boardJson(sport, date)));
+      }));
+      await Promise.all(games.map(async (game) => {
         try {
           const move = await espnMove(game);
           if (move) found.set(game.key, move);
         } catch {
           /* fall back to alerts */
         }
-      }
+      }));
     })().finally(() => {
       running = null;
       window.dispatchEvent(new Event('lines:ready'));
