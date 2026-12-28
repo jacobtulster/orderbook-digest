@@ -1319,7 +1319,8 @@ def cycle(batch=False):
     boards = load_scoreboards() if batch else publish_lives()
     found = discover()
     refreshing = _ready_once and bool(_state.get("games"))
-    previous = {row["key"]: row for row in (_state.get("games") or []) if recent_game(row)}
+    all_previous = {row["key"]: row for row in (_state.get("games") or [])}
+    previous = {key: row for key, row in all_previous.items() if recent_game(row)}
     seen = {game["key"] for game in found}
     for key, row in previous.items():
         if key in seen:
@@ -1332,7 +1333,7 @@ def cycle(batch=False):
             "sub": row.get("sub") or "",
             "startMs": row.get("startMs"),
         })
-    found = [game for game in found if recent_game(game)]
+    found = [game for game in found if recent_game(all_previous.get(game["key"]) or game)]
     with _lock:
         _state["total"] = len(found)
         if not refreshing:
@@ -1342,7 +1343,7 @@ def cycle(batch=False):
     market_workers = 2 if batch else 3
 
     def fetch_game(game):
-        prev = previous.get(game["key"]) or {}
+        prev = all_previous.get(game["key"]) or {}
         row = {
             "key": game["key"],
             "sport": game["sport"],
@@ -1401,7 +1402,7 @@ def cycle(batch=False):
             print(f"heat cache {tag} {len(done)}/{len(found)} {row['matchup']} books {len(row['books'])}", flush=True)
     _ready_once = True
     boards = load_scoreboards()
-    done = [attach_pregame(apply_live(dict(row), boards, previous.get(row["key"]) or row), previous.get(row["key"]) or row) for row in done]
+    done = [attach_pregame(apply_live(dict(row), boards, all_previous.get(row["key"]) or row), all_previous.get(row["key"]) or row) for row in done]
     done = [row for row in done if recent_game(row)]
     publish(done, False)
     write_live(done, boards)

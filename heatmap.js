@@ -3079,7 +3079,12 @@
 
   function staleFinal(game) {
     const day = gameDay(game);
-    return !!(day && day < slateDate(Date.now()) && gameFinal(game));
+    if (!day || !(day < slateDate(Date.now()))) return false;
+    if (gameFinal(game)) return true;
+    const live = gameLive(game);
+    if (live && live.state === 'in') return false;
+    const end = finishMs(game);
+    return !Number.isFinite(end) || Date.now() >= end + 2 * 3600000;
   }
 
   function futureSlate(game) {
@@ -3388,9 +3393,17 @@
     const yesterday = slateDate(Date.now() - 24 * 3600000);
     const games = slateGames(yesterday);
     if (!games.length) return today;
-    if (games.some((game) => !gameFinal(game))) return yesterday;
+    const stillActive = games.some((game) => {
+      if (gameFinal(game)) return false;
+      const live = gameLive(game);
+      if (live && live.state === 'in') return true;
+      const end = finishMs(game);
+      return Number.isFinite(end) && Date.now() < end + 2 * 3600000;
+    });
+    if (stillActive) return yesterday;
     const finishes = games.map(finishMs).filter(Number.isFinite);
-    const doneAt = finishes.length ? Math.max(...finishes) : Date.now();
+    if (!finishes.length) return today;
+    const doneAt = Math.max(...finishes);
     return Date.now() < doneAt + 2 * 3600000 ? yesterday : today;
   }
 
