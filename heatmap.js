@@ -69,8 +69,9 @@
   const grid = document.getElementById('heatGrid');
   const note = document.getElementById('heatNote');
   const sortBar = document.getElementById('heatSort');
-  const searchInput = document.getElementById('heatSearch');
-  const searchClear = document.getElementById('heatSearchClear');
+  let searchInput = document.getElementById('heatSearch');
+  let searchClear = document.getElementById('heatSearchClear');
+  let searchBound = false;
   const diamond = document.getElementById('heatDiamond');
   let scrollHoldUntil = 0;
   let renderTimer = 0;
@@ -3144,15 +3145,82 @@
     return games.filter((game) => sportKey(game.sport) === heat.heatSport);
   }
 
+  function bindHeatSearch() {
+    if (searchBound) return;
+    if (searchInput) {
+      searchInput.addEventListener('input', () => {
+        heat.query = searchInput.value;
+        applySearchFilter();
+      });
+      searchInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && heat.query) {
+          searchInput.value = '';
+          heat.query = '';
+          applySearchFilter();
+        }
+      });
+      searchBound = true;
+    }
+    if (searchClear) {
+      searchClear.addEventListener('click', () => {
+        heat.query = '';
+        if (searchInput) {
+          searchInput.value = '';
+          searchInput.focus({ preventScroll: true });
+        }
+        applySearchFilter();
+      });
+    }
+  }
+
+  function ensureHeatSearch() {
+    if (!sortBar) return;
+    if (!searchInput) searchInput = document.getElementById('heatSearch');
+    if (!searchClear) searchClear = document.getElementById('heatSearchClear');
+    if (!searchInput && typeof document.createElement === 'function') {
+      let tools = sortBar.querySelector('.heat-tools');
+      if (!tools) {
+        tools = document.createElement('div');
+        tools.className = 'heat-tools';
+        sortBar.appendChild(tools);
+      }
+      const wrap = document.createElement('div');
+      wrap.className = 'heat-search';
+      searchInput = document.createElement('input');
+      searchInput.id = 'heatSearch';
+      searchInput.type = 'text';
+      searchInput.placeholder = 'Search team…';
+      searchInput.setAttribute('autocomplete', 'off');
+      searchInput.setAttribute('spellcheck', 'false');
+      searchInput.setAttribute('aria-label', 'Search heat maps');
+      searchClear = document.createElement('button');
+      searchClear.type = 'button';
+      searchClear.id = 'heatSearchClear';
+      searchClear.className = 'heat-search-clear';
+      searchClear.setAttribute('aria-label', 'Clear search');
+      searchClear.hidden = true;
+      searchClear.textContent = '×';
+      wrap.appendChild(searchInput);
+      wrap.appendChild(searchClear);
+      const sports = tools.querySelector('.heat-sports');
+      if (sports && typeof tools.insertBefore === 'function') tools.insertBefore(wrap, sports);
+      else tools.appendChild(wrap);
+    }
+    bindHeatSearch();
+  }
+
   function renderHeatSports() {
     if (!sortBar) return;
+    ensureHeatSearch();
+    let tools = sortBar.querySelector('.heat-tools');
     let bar = sortBar.querySelector('.heat-sports');
     if (!bar) {
       bar = document.createElement('div');
       bar.className = 'heat-sports';
       bar.setAttribute('role', 'group');
       bar.setAttribute('aria-label', 'Heat map sports');
-      sortBar.appendChild(bar);
+      if (tools) tools.appendChild(bar);
+      else sortBar.appendChild(bar);
     }
     const sports = tileSports();
     if (heat.heatSport !== 'all' && !sports.includes(heat.heatSport)) heat.heatSport = 'all';
@@ -3938,30 +4006,7 @@
     });
   }
 
-  if (searchInput) {
-    searchInput.addEventListener('input', () => {
-      heat.query = searchInput.value;
-      applySearchFilter();
-    });
-    searchInput.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && heat.query) {
-        searchInput.value = '';
-        heat.query = '';
-        applySearchFilter();
-      }
-    });
-  }
-
-  if (searchClear) {
-    searchClear.addEventListener('click', () => {
-      heat.query = '';
-      if (searchInput) {
-        searchInput.value = '';
-        searchInput.focus({ preventScroll: true });
-      }
-      applySearchFilter();
-    });
-  }
+  ensureHeatSearch();
 
   if (grid) {
     grid.addEventListener('click', (event) => {

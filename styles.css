@@ -276,9 +276,6 @@ h1 {
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 8px 10px 7px;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 240px;
-  contain: layout paint style;
 }
 
 .card.finished {
@@ -1339,7 +1336,7 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
 
 .heat-search input {
   width: 100%;
-  border: 1px solid var(--line);
+  border: 1px solid rgba(238, 243, 251, 0.2);
   background: var(--card);
   color: var(--text);
   border-radius: 999px;
@@ -1348,6 +1345,11 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
   font-size: 12px;
   font-weight: 600;
   outline: none;
+}
+
+.heat-search input::placeholder {
+  color: var(--muted);
+  opacity: 0.9;
 }
 
 .heat-search input:focus {
@@ -1388,17 +1390,6 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
   grid-column: 1 / -1;
 }
 
-@media (max-width: 640px) {
-  .heat-tools {
-    margin-left: 0;
-    width: 100%;
-    justify-content: flex-start;
-  }
-  .heat-search {
-    flex: 1 1 160px;
-  }
-}
-
 .heat-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
@@ -1411,9 +1402,6 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 10px 12px 12px;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 640px;
-  contain: layout paint style;
 }
 
 .heat-card.live { box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.35); }
@@ -1596,13 +1584,40 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
 @media (max-width: 800px) {
   .heat-grid { grid-template-columns: minmax(0, 1fr); }
   .heat-best { grid-template-columns: 1fr; }
-  .heat-sort { align-items: flex-start; }
+  .heat-sort { align-items: stretch; }
+  .heat-tools {
+    flex: 1 0 100%;
+    order: 2;
+    width: 100%;
+    margin: 4px 0 0;
+    margin-left: 0;
+    justify-content: flex-start;
+    gap: 8px;
+  }
+  .heat-search {
+    flex: 1 0 100%;
+    order: 1;
+    width: 100%;
+    min-width: 0;
+  }
+  .heat-search input {
+    min-height: 40px;
+    padding: 8px 38px 8px 14px;
+    font-size: 16px;
+    border-color: rgba(238, 243, 251, 0.24);
+    background: var(--card-2);
+  }
+  .heat-search-clear {
+    right: 7px;
+    width: 26px;
+    height: 26px;
+    font-size: 16px;
+  }
   .heat-sports {
     flex: 1 0 100%;
     order: 2;
     width: 100%;
-    margin: 2px 0 0;
-    margin-left: 0;
+    margin: 0;
     justify-content: flex-start;
   }
   .heat-sports .chip {
