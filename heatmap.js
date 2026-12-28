@@ -2949,6 +2949,8 @@
         heatScore: heatScore,
         countSide,
         countScore: counted ? outOfTen(countScore) : null,
+        favCount,
+        dogCount,
         dog: heatReady ? (heatScorePair.dogScore + dogDisp) / 2 : dogDisp,
         fav: heatReady ? (heatScorePair.favScore + favDisp) / 2 : favDisp,
       });
@@ -3136,19 +3138,45 @@
       return games.sort((a, b) => finalsLast(a, b) || ((heat.maps.get(b.key) || {}).dollars || 0) - ((heat.maps.get(a.key) || {}).dollars || 0) || gameClock(a) - gameClock(b));
     }
     if (heat.sort === 'dog' || heat.sort === 'fav') {
-      const side = heat.sort === 'fav' ? 'favScore' : 'dogScore';
+      const want = heat.sort === 'fav' ? 'FAV' : 'DOG';
+      const rawKey = heat.sort === 'fav' ? 'favScore' : 'dogScore';
       return games.sort((a, b) => {
         const done = finalsLast(a, b);
         if (done) return done;
+        const ra = heat.ratings.get(a.key);
+        const rb = heat.ratings.get(b.key);
+        const sa = ra && ra.heatSide === want && ra.heatScore != null ? ra.heatScore : -1;
+        const sb = rb && rb.heatSide === want && rb.heatScore != null ? rb.heatScore : -1;
+        if (sb !== sa) return sb - sa;
         const left = pregameHeatRank(a);
         const right = pregameHeatRank(b);
-        const clock = Math.abs(gameClock(a) - now) - Math.abs(gameClock(b) - now);
-        const leftScore = left && Number.isFinite(left[side]) ? left[side] : null;
-        const rightScore = right && Number.isFinite(right[side]) ? right[side] : null;
-        if (leftScore == null && rightScore == null) return clock;
-        if (leftScore == null) return 1;
-        if (rightScore == null) return -1;
-        return rightScore - leftScore || clock;
+        const leftRaw = left && Number.isFinite(left[rawKey]) ? left[rawKey] : -1;
+        const rightRaw = right && Number.isFinite(right[rawKey]) ? right[rawKey] : -1;
+        if (rightRaw !== leftRaw) return rightRaw - leftRaw;
+        const vol = ((heat.maps.get(b.key) || {}).dollars || 0) - ((heat.maps.get(a.key) || {}).dollars || 0);
+        if (vol) return vol;
+        return Math.abs(gameClock(a) - now) - Math.abs(gameClock(b) - now);
+      });
+    }
+    if (heat.sort === 'favPings' || heat.sort === 'dogPings') {
+      const want = heat.sort === 'favPings' ? 'FAV' : 'DOG';
+      const pingStat = (game) => {
+        const r = heat.ratings.get(game.key);
+        if (!r) return { score: -1, lead: Number.NEGATIVE_INFINITY, mine: 0 };
+        const mine = want === 'FAV' ? (r.favCount || 0) : (r.dogCount || 0);
+        const other = want === 'FAV' ? (r.dogCount || 0) : (r.favCount || 0);
+        const score = r.countSide === want && r.countScore != null ? r.countScore : -1;
+        return { score, lead: mine - other, mine };
+      };
+      return games.sort((a, b) => {
+        const done = finalsLast(a, b);
+        if (done) return done;
+        const pa = pingStat(a);
+        const pb = pingStat(b);
+        if (pb.score !== pa.score) return pb.score - pa.score;
+        if (pb.lead !== pa.lead) return pb.lead - pa.lead;
+        if (pb.mine !== pa.mine) return pb.mine - pa.mine;
+        return Math.abs(gameClock(a) - now) - Math.abs(gameClock(b) - now);
       });
     }
     return games.sort((a, b) => finalsLast(a, b) || Math.abs(gameClock(a) - now) - Math.abs(gameClock(b) - now) || gameClock(a) - gameClock(b));
@@ -3238,8 +3266,42 @@
     bindHeatSearch();
   }
 
+  const SORT_BUTTONS = [
+    ['close', 'Closest to Game'],
+    ['volume', 'Highest Volume'],
+    ['favPings', 'Fav Pings'],
+    ['dogPings', 'Dog Pings'],
+    ['fav', 'Fav Heat Map'],
+    ['dog', 'Dog Heat Map'],
+  ];
+
+  function ensureSortButtons() {
+    if (!sortBar || typeof document.createElement !== 'function') return;
+    const tools = sortBar.querySelector('.heat-tools');
+    const existing = new Map();
+    for (const btn of sortBar.querySelectorAll('[data-sort]')) {
+      const key = (btn.dataset && btn.dataset.sort) || (typeof btn.getAttribute === 'function' ? btn.getAttribute('data-sort') : '');
+      if (key) existing.set(key, btn);
+    }
+    for (const [key, label] of SORT_BUTTONS) {
+      let btn = existing.get(key);
+      if (!btn) {
+        btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'chip';
+        if (btn.dataset) btn.dataset.sort = key;
+        if (typeof btn.setAttribute === 'function') btn.setAttribute('data-sort', key);
+      }
+      if (btn.textContent !== label) btn.textContent = label;
+      if (btn.classList && typeof btn.classList.toggle === 'function') btn.classList.toggle('on', heat.sort === key);
+      if (tools && typeof sortBar.insertBefore === 'function') sortBar.insertBefore(btn, tools);
+      else if (typeof sortBar.appendChild === 'function') sortBar.appendChild(btn);
+    }
+  }
+
   function renderHeatSports() {
     if (!sortBar) return;
+    ensureSortButtons();
     ensureHeatSearch();
     let tools = sortBar.querySelector('.heat-tools');
     let bar = sortBar.querySelector('.heat-sports');
@@ -4033,6 +4095,7 @@
     });
   }
 
+  ensureSortButtons();
   ensureHeatSearch();
 
   if (grid) {
