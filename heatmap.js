@@ -1599,6 +1599,7 @@
     const worst = picked.worst;
     markSquare(cells, picked);
     const peak = Math.max(...cells.flat().map((cell) => Math.abs(cell.pl || 0)), 0);
+    const squarePeak = Math.max(peak, ...rankSquares.flat().map((c) => Math.abs(c.pl || 0)));
     return {
       names, fav, line, rows: overview.rows.map((row) => ({ label: marginLabel(row, names), band: row })),
       cols: overview.cols.map((col) => ({ label: totalLabel(col), band: col })),
@@ -1612,6 +1613,7 @@
       rowChance: overview.rows.map((row) => row.chance),
       colChance: overview.cols.map((col) => col.chance),
       peak,
+      squarePeak,
       spreadText: fav.line ? `${pretty(fav.name)} −${fav.line}` : '',
       marketText: fav.line ? `${pretty(fav.name)} −${fav.line}` : marketText(game, books, names),
       lineSig: lineSignature(game),
@@ -1780,10 +1782,11 @@
     const bestBand = best ? [best] : [];
     const worstBand = worst ? [worst] : [];
     const peak = Math.max(...cells.flat().map((c) => Math.abs(c.pl || 0)), 0);
+    const squarePeak = Math.max(peak, ...rankSquares.flat().map((c) => Math.abs(c.pl || 0)));
     return {
       names, fav, line, spreadBook, totalBook, rows, cols, cells, scores: board, maxScoreAbsPl,
       best, worst, bestBand, worstBand,
-      weighted: weight, pos, rowChance, colChance, peak,
+      weighted: weight, pos, rowChance, colChance, peak, squarePeak,
       dollars: books.reduce((n, b) => n + b.dollars, 0),
       trades: books.reduce((n, b) => n + b.trades, 0),
       venues: [...new Set(books.map((b) => b.source))],
@@ -1886,11 +1889,11 @@
 
   function peakSquare(map) {
     if (!map || map.error) return 0;
-    if (Number.isFinite(map.maxScoreAbsPl)) return Math.max(map.peak || 0, map.maxScoreAbsPl);
-    const board = Array.isArray(map.scores)
-      ? map.scores.reduce((n, score) => Math.max(n, Math.abs(score.pl || 0)), 0)
-      : 0;
-    return Math.max(map.peak || 0, board);
+    if (Number.isFinite(map.squarePeak)) return map.squarePeak;
+    if (Array.isArray(map.cells)) {
+      return map.cells.flat().reduce((n, cell) => Math.max(n, cell && cell.pl != null ? Math.abs(cell.pl) : 0), 0);
+    }
+    return map.peak || 0;
   }
 
   function liveRank(live) {
@@ -2882,14 +2885,26 @@
     return side === 'FAV' ? top.pl - mid.pl : mid.pl - top.pl;
   }
 
+  function cleanFavLeftColumn(map) {
+    const cells = map && map.cells;
+    if (!cells || cells.length < 3) return false;
+    const top = cells[0] && cells[0][0];
+    const mid = cells[1] && cells[1][0];
+    const bot = cells[cells.length - 1] && cells[cells.length - 1][0];
+    if (!top || !mid || !bot || top.pl == null || mid.pl == null || bot.pl == null) return false;
+    return top.badge === "BOOK'S BEST" && top.pl >= 1000 && mid.pl < 0 && bot.pl < mid.pl && bot.pl <= -1000;
+  }
+
   function capFlatTen(score, map, side, sport) {
-    if (score !== 10) return score;
+    const cleanFav = side === 'FAV' && cleanFavLeftColumn(map);
+    if (score !== 10) return cleanFav && score < 8 ? 8 : score;
     const gap = leftColumnGap(map, side);
     const nhl = sportKey(sport) === 'NHL';
     const ten = nhl ? 80000 : 200000;
     const eight = nhl ? 40000 : 100000;
     if (gap != null && gap >= ten) return 10;
     if (gap != null && gap >= eight) return 8;
+    if (cleanFav) return 8;
     return 6;
   }
 
@@ -3761,7 +3776,7 @@
     for (const game of soccer) mergeGame(games, game);
     heat.games = games.sort((a, b) => (a.startMs || 0) - (b.startMs || 0));
     heat.slateAt = Date.now();
-    heat.slateNote = `${us.length} US games from 4casters · ${kalshiUs.length} US games from Kalshi · soccer squares $100K+`;
+    heat.slateNote = `${us.length} US games from 4casters · ${kalshiUs.length} US games from Kalshi · uncapped soccer squares ±$100K+`;
     rebuildChangedLines();
   }
 

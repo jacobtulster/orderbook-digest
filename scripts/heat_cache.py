@@ -55,6 +55,8 @@ SOCCER = [
     "KXUCLGAME",
     "KXUELGAME",
 ]
+CORE_SOCCER = set(SOCCER)
+SOCCER_MINOR_VOL = 10000.0
 BOARDS = {
     "NFL": ("football/nfl", ""),
     "NCAAF": ("football/college-football", "&groups=80&limit=400"),
@@ -73,6 +75,8 @@ _books = {}
 _game_books = {}
 _poly_events = {}
 _poly_slugs = {}
+_soccer_scan = {"day": "", "at": 0.0, "hot": []}
+_soccer_all_series = set()
 _started = False
 _ready_once = False
 
@@ -1003,8 +1007,12 @@ def kalshi_books(game, market_workers=3):
     names = halves(game["matchup"])
     books = []
     suffix = "-".join(game["event"].split("-")[1:])
-    family = game["event"].split("-")[0].replace("GAME", "")
+    family = re.sub(r"GAME$", "", game["event"].split("-")[0])
     for kind, ticker in (("ml", f"{family}GAME-{suffix}"), ("spread", f"{family}SPREAD-{suffix}"), ("total", f"{family}TOTAL-{suffix}")):
+        if kind != "ml" and game.get("sport") == "SOCCER" and _soccer_all_series:
+            series_prefix = ticker.split("-")[0]
+            if series_prefix not in _soccer_all_series:
+                continue
         try:
             markets = get(f"{KALSHI}/events/{urllib.parse.quote(ticker)}").get("markets") or []
         except Exception:
@@ -1109,7 +1117,107 @@ def poly_books(game, market_workers=3):
     return books
 
 
-def discover():
+def all_soccer_series():
+    try:
+        data = get(f"{KALSHI}/series?category=Sports&tags=Soccer", tries=3)
+    except Exception:
+        return list(SOCCER)
+    tickers = {
+        str(item.get("ticker") or "")
+        for item in (data.get("series") or [])
+        if item and item.get("ticker")
+    }
+    if tickers:
+        with _lock:
+            _soccer_all_series.update(tickers)
+    return sorted({t for t in tickers if t.endswith("GAME")} | CORE_SOCCER)
+
+
+def discover_soccer(previous_keys=None):
+    today = stamp(0)
+    hot_stamps = [stamp(delta) for delta in (-1, 0, 1)]
+    prev_keys = set(previous_keys or ())
+    if not _soccer_all_series:
+        all_soccer_series()
+    with _lock:
+        scan_day = _soccer_scan.get("day") or ""
+        scan_at = float(_soccer_scan.get("at") or 0.0)
+        cached_hot = list(_soccer_scan.get("hot") or [])
+    need_full = (scan_day != today) or (time.time() - scan_at >= 3600) or not cached_hot
+    if need_full:
+        series_list = all_soccer_series()
+    else:
+        us_series = {row[1] for row in US}
+        prev_series = {
+            k.split("-")[0]
+            for k in prev_keys
+            if k and k.split("-")[0].endswith("GAME") and k.split("-")[0] not in us_series
+        }
+        series_list = sorted(set(cached_hot) | prev_series)
+
+    def scan_series(series):
+        if need_full:
+            time.sleep(0.06)
+        q = urllib.parse.urlencode({"series_ticker": series, "limit": 50, "with_nested_markets": "true"})
+        try:
+            data = get(f"{KALSHI}/events?{q}", tries=4)
+        except Exception:
+            return series, series in CORE_SOCCER, []
+        events = (data or {}).get("events") or []
+        is_hot = False
+        board = []
+        for event in events:
+            ticker = str(event.get("event_ticker") or "")
+            if any(s in ticker for s in hot_stamps):
+                is_hot = True
+            if on_board(ticker):
+                board.append((series, event))
+        return series, is_hot, board
+
+    new_hot = set()
+    collected = []
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for series, is_hot, board in pool.map(scan_series, series_list):
+            if is_hot:
+                new_hot.add(series)
+            collected.extend(board)
+
+    with _lock:
+        if need_full:
+            _soccer_scan["day"] = today
+            _soccer_scan["at"] = time.time()
+            _soccer_scan["hot"] = sorted(new_hot)
+        elif new_hot:
+            _soccer_scan["hot"] = sorted(set(_soccer_scan.get("hot") or []) | new_hot)
+
+    games = []
+    seen = set()
+    for series, event in collected:
+        ticker = str(event.get("event_ticker") or "")
+        if not ticker or ticker in seen:
+            continue
+        title = str(event.get("title") or "").split(":")[0]
+        parts = re.split(r"\s+vs\.?\s+", title, flags=re.I)
+        if len(parts) != 2:
+            continue
+        mkts = event.get("markets")
+        if series not in CORE_SOCCER and ticker not in prev_keys and isinstance(mkts, list):
+            vol_fp = sum(float(m.get("volume_fp") or 0) for m in mkts)
+            if vol_fp < SOCCER_MINOR_VOL:
+                continue
+        seen.add(ticker)
+        games.append({
+            "key": ticker,
+            "sport": "SOCCER",
+            "matchup": f"{parts[1].strip()} VS {parts[0].strip()}",
+            "event": ticker,
+            "sub": event.get("sub_title") or "",
+            "startMs": None,
+        })
+    return games
+
+
+def discover(previous_keys=None):
     games = []
     for sport, game_series, _spread, _total in US:
         try:
@@ -1132,27 +1240,7 @@ def discover():
                 "sub": event.get("sub_title") or "",
                 "startMs": None,
             })
-    for series in SOCCER:
-        try:
-            events = todays_events(series)
-        except Exception:
-            events = []
-        for event in events:
-            ticker = str(event.get("event_ticker") or "")
-            if not on_board(ticker):
-                continue
-            title = str(event.get("title") or "").split(":")[0]
-            parts = re.split(r"\s+vs\.?\s+", title, flags=re.I)
-            if len(parts) != 2:
-                continue
-            games.append({
-                "key": ticker,
-                "sport": "SOCCER",
-                "matchup": f"{parts[1].strip()} VS {parts[0].strip()}",
-                "event": ticker,
-                "sub": event.get("sub_title") or "",
-                "startMs": None,
-            })
+    games.extend(discover_soccer(previous_keys=previous_keys))
     return games
 
 
@@ -1196,6 +1284,11 @@ def restore_state():
             _books[key] = restore_book(raw)
     _game_books.update(saved.get("games") or {})
     _poly_slugs.update(saved.get("polySlugs") or {})
+    saved_scan = saved.get("soccerScan")
+    if isinstance(saved_scan, dict):
+        _soccer_scan["day"] = str(saved_scan.get("day") or "")
+        _soccer_scan["at"] = float(saved_scan.get("at") or 0.0)
+        _soccer_scan["hot"] = [str(s) for s in (saved_scan.get("hot") or []) if s]
     _ready_once = bool(saved.get("primed"))
 
 
@@ -1216,6 +1309,7 @@ def save_state():
             },
             "games": dict(_game_books),
             "polySlugs": dict(_poly_slugs),
+            "soccerScan": dict(_soccer_scan),
         }
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     tmp = STATE + ".tmp"
@@ -1317,9 +1411,9 @@ def prune_state(games):
 def cycle(batch=False):
     global _ready_once
     boards = load_scoreboards() if batch else publish_lives()
-    found = discover()
-    refreshing = _ready_once and bool(_state.get("games"))
     all_previous = {row["key"]: row for row in (_state.get("games") or [])}
+    found = discover(previous_keys=all_previous.keys())
+    refreshing = _ready_once and bool(_state.get("games"))
     previous = {key: row for key, row in all_previous.items() if recent_game(row)}
     seen = {game["key"] for game in found}
     for key, row in previous.items():
