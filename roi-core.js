@@ -36,6 +36,7 @@
     [/\bumkc\b/g, 'kansas city'],
     [/\bse missouri state\b/g, 'southeast missouri state'],
     [/\bathletic (club|bilbao)\b/g, 'bilbao'],
+    [/\bmadeira\b/g, 'maritimo'],
     [/^st\b/g, 'saint'],
   ];
 

@@ -1911,6 +1911,8 @@
   function fresherLive(prev, next) {
     if (!next) return prev || null;
     if (!prev) return next;
+    if (prev.synthetic && !next.synthetic) return next;
+    if (!prev.synthetic && next.synthetic) return prev;
     if (liveRank(next) < liveRank(prev)) return prev;
     if (liveRank(next) > liveRank(prev)) return next;
     const prevAt = Date.parse(prev.updatedAt || '') || 0;

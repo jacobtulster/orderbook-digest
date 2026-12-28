@@ -153,6 +153,7 @@ ALIASES = (
     (re.compile(r"\bnc wilmington\b"), "unc wilmington"),
     (re.compile(r"\busc upstate\b"), "south carolina upstate"),
     (re.compile(r"\bfdu\b"), "fairleigh dickinson"),
+    (re.compile(r"\bmadeira\b"), "maritimo"),
     (re.compile(r"^st\b"), "saint"),
 )
 
