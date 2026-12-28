@@ -3108,13 +3108,25 @@
     return !!(day && day > slateDate(Date.now()));
   }
 
+  function soccerQualifies(game) {
+    const map = heat.maps.get(game.key);
+    if (!map || map.error) return false;
+    const row = cacheRow(game);
+    if (row && Array.isArray(row.pregameBooks) && row.pregameBooks.length) {
+      const pre = pregameMap(game);
+      return !!(pre && !pre.error && peakSquare(pre) >= SOCCER_SQUARE);
+    }
+    if (gameStarted(game)) return false;
+    const live = gameLive(game);
+    if (!live && !Number.isFinite(game.startMs)) return false;
+    return peakSquare(map) >= SOCCER_SQUARE;
+  }
+
   function visibleGames() {
     const games = heat.games.filter((game) => {
       if (futureSlate(game) || !collegeGameOk(game)) return false;
       if (!soccerSport(game.sport)) return true;
-      const map = heat.maps.get(game.key);
-      if (!map || map.error) return false;
-      return peakSquare(map) >= SOCCER_SQUARE;
+      return soccerQualifies(game);
     });
     const now = Date.now();
     const finalsLast = (a, b) => Number(gameFinal(a)) - Number(gameFinal(b));
@@ -3719,9 +3731,7 @@
     if (note) note.textContent = heat.status;
     rateGames(heat.games.filter((game) => {
       if (!soccerSport(game.sport)) return true;
-      const map = heat.maps.get(game.key);
-      if (!map || map.error) return false;
-      return peakSquare(map) >= SOCCER_SQUARE;
+      return soccerQualifies(game);
     }));
     renderDiamond();
     renderHeatSports();
@@ -3776,7 +3786,7 @@
     for (const game of soccer) mergeGame(games, game);
     heat.games = games.sort((a, b) => (a.startMs || 0) - (b.startMs || 0));
     heat.slateAt = Date.now();
-    heat.slateNote = `${us.length} US games from 4casters · ${kalshiUs.length} US games from Kalshi · uncapped soccer squares ±$100K+`;
+    heat.slateNote = `${us.length} US games from 4casters · ${kalshiUs.length} US games from Kalshi · uncapped soccer ±$100K+ pregame`;
     rebuildChangedLines();
   }
 

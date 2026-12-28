@@ -295,6 +295,10 @@ def live_points(live):
 
 
 def keep_live(previous, current):
+    if previous and previous.get("synthetic") and current and not current.get("synthetic"):
+        return current
+    if previous and not previous.get("synthetic") and current and current.get("synthetic"):
+        return previous
     prev_rank = STATE_RANK.get((previous or {}).get("state"), -1)
     next_rank = STATE_RANK.get((current or {}).get("state"), -1)
     if previous and prev_rank > next_rank:
@@ -304,8 +308,9 @@ def keep_live(previous, current):
     return current or previous
 
 
-def apply_live(row, boards, previous=None):
-    live = keep_live((previous or {}).get("live") or row.get("live"), match_live(row, boards))
+def apply_live(row, boards, previous=None, fallback_live=None):
+    current = match_live(row, boards) or fallback_live
+    live = keep_live((previous or {}).get("live") or row.get("live"), current)
     if live:
         row["live"] = live
         if live.get("startMs"):
@@ -347,8 +352,15 @@ def attach_pregame(row, previous=None):
     if game_started(row):
         if kept:
             row["pregameBooks"] = kept
-        elif previous.get("books") and (not game_started(previous) or (previous.get("live") or {}).get("state") == "pre"):
-            row["pregameBooks"] = compact_pregame(previous.get("books"))
+        else:
+            prev_state = (previous.get("live") or {}).get("state")
+            try:
+                prev_start = float(previous.get("startMs") or 0)
+            except (TypeError, ValueError):
+                prev_start = 0.0
+            prev_was_pre = (prev_state == "pre") or (prev_state not in ("in", "post") and prev_start > 0 and prev_start > time.time() * 1000)
+            if previous.get("books") and prev_was_pre:
+                row["pregameBooks"] = compact_pregame(previous.get("books"))
         return row
     row.pop("pregameBooks", None)
     return row
@@ -1133,6 +1145,31 @@ def all_soccer_series():
     return sorted({t for t in tickers if t.endswith("GAME")} | CORE_SOCCER)
 
 
+def kalshi_soccer_timing(markets):
+    if not isinstance(markets, list) or not markets:
+        return None, None
+    start_ms = None
+    for m in markets:
+        exp = (m or {}).get("expected_expiration_time")
+        if exp:
+            try:
+                exp_ms = int(datetime.fromisoformat(str(exp).replace("Z", "+00:00")).timestamp() * 1000)
+                start_ms = exp_ms - 3 * 3600000
+                break
+            except Exception:
+                pass
+    statuses = {str((m or {}).get("status") or "").lower() for m in markets if m}
+    if statuses and statuses.issubset({"closed", "settled", "finalized"}):
+        live = {"state": "post", "detail": "Final", "synthetic": True}
+        if start_ms:
+            live["startMs"] = start_ms
+        return start_ms, live
+    if start_ms:
+        state = "in" if int(time.time() * 1000) >= start_ms else "pre"
+        return start_ms, {"state": state, "detail": "Live" if state == "in" else "", "startMs": start_ms, "synthetic": True}
+    return None, None
+
+
 def discover_soccer(previous_keys=None):
     today = stamp(0)
     hot_stamps = [stamp(delta) for delta in (-1, 0, 1)]
@@ -1201,19 +1238,26 @@ def discover_soccer(previous_keys=None):
         if len(parts) != 2:
             continue
         mkts = event.get("markets")
-        if series not in CORE_SOCCER and ticker not in prev_keys and isinstance(mkts, list):
-            vol_fp = sum(float(m.get("volume_fp") or 0) for m in mkts)
-            if vol_fp < SOCCER_MINOR_VOL:
+        k_start, k_live = kalshi_soccer_timing(mkts)
+        if series not in CORE_SOCCER and ticker not in prev_keys:
+            if isinstance(mkts, list):
+                vol_fp = sum(float(m.get("volume_fp") or 0) for m in mkts)
+                if vol_fp < SOCCER_MINOR_VOL:
+                    continue
+            if k_live and k_live.get("state") in ("in", "post"):
                 continue
         seen.add(ticker)
-        games.append({
+        row_game = {
             "key": ticker,
             "sport": "SOCCER",
             "matchup": f"{parts[1].strip()} VS {parts[0].strip()}",
             "event": ticker,
             "sub": event.get("sub_title") or "",
-            "startMs": None,
-        })
+            "startMs": k_start,
+        }
+        if k_live:
+            row_game["kalshiLive"] = k_live
+        games.append(row_game)
     return games
 
 
@@ -1428,6 +1472,7 @@ def cycle(batch=False):
             "startMs": row.get("startMs"),
         })
     found = [game for game in found if recent_game(all_previous.get(game["key"]) or game)]
+    kalshi_live_map = {g["key"]: g.get("kalshiLive") for g in found if g.get("kalshiLive")}
     with _lock:
         _state["total"] = len(found)
         if not refreshing:
@@ -1445,7 +1490,7 @@ def cycle(batch=False):
             "startMs": game.get("startMs") or prev.get("startMs"),
             "books": [],
         }
-        apply_live(row, boards, prev)
+        apply_live(row, boards, prev, fallback_live=game.get("kalshiLive"))
         game["startMs"] = row.get("startMs") or game.get("startMs")
         if (row.get("live") or {}).get("state") == "post" and prev.get("books"):
             row["books"] = [
@@ -1464,7 +1509,7 @@ def cycle(batch=False):
         except Exception:
             pass
         row["books"] = books
-        apply_live(row, boards, prev)
+        apply_live(row, boards, prev, fallback_live=game.get("kalshiLive"))
         attach_pregame(row, prev)
         return row, False
 
@@ -1496,7 +1541,7 @@ def cycle(batch=False):
             print(f"heat cache {tag} {len(done)}/{len(found)} {row['matchup']} books {len(row['books'])}", flush=True)
     _ready_once = True
     boards = load_scoreboards()
-    done = [attach_pregame(apply_live(dict(row), boards, all_previous.get(row["key"]) or row), all_previous.get(row["key"]) or row) for row in done]
+    done = [attach_pregame(apply_live(dict(row), boards, all_previous.get(row["key"]) or row, fallback_live=kalshi_live_map.get(row["key"])), all_previous.get(row["key"]) or row) for row in done]
     done = [row for row in done if recent_game(row)]
     publish(done, False)
     write_live(done, boards)
