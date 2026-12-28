@@ -92,12 +92,17 @@ def get(url, tries=6):
         try:
             with urllib.request.urlopen(req, timeout=40) as res:
                 return json.loads(res.read().decode())
+        except urllib.error.HTTPError as err:
+            last = err
+            if err.code in (400, 403, 404) or attempt == tries - 1:
+                raise
+            wait = 2.5 * (attempt + 1) if err.code == 429 else 1.4 * (attempt + 1)
+            time.sleep(wait)
         except Exception as err:
             last = err
-            wait = 1.4 * (attempt + 1)
-            if isinstance(err, urllib.error.HTTPError) and err.code == 429:
-                wait = 2.5 * (attempt + 1)
-            time.sleep(wait)
+            if attempt == tries - 1:
+                raise
+            time.sleep(1.4 * (attempt + 1))
     raise last
 
 

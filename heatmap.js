@@ -977,7 +977,16 @@
     return p;
   }
 
-  function chanceModel(game, books, names, live, constrain = true) {
+  function defaultTotal(sport) {
+    if (sport === 'SOCCER' || sport === 'MLS') return 2.5;
+    if (sport === 'NHL') return 5.5;
+    if (sport === 'MLB') return 8.5;
+    if (sport === 'NBA' || sport === 'WNBA') return 225.5;
+    if (sport === 'NCAAB') return 145.5;
+    return 44.5;
+  }
+
+  function chanceModel(game, books, names, live, constrain = true, hints = null) {
     const soccer = game.sport === 'SOCCER' || game.sport === 'MLS';
     const range = sportRange(game.sport);
     const totals = [];
@@ -991,6 +1000,12 @@
       if (overAt.has(book.strike) && weight < (overWeight.get(book.strike) || 0)) continue;
       overAt.set(book.strike, price);
       overWeight.set(book.strike, weight);
+    }
+    if (overAt.size === 0 && hints && Number.isFinite(hints.line) && hints.line > 0) {
+      const span = (soccer || game.sport === 'NHL') ? 1.5 : game.sport === 'MLB' ? 2.5 : (game.sport === 'NBA' || game.sport === 'WNBA' || game.sport === 'NCAAB') ? 12 : 8;
+      overAt.set(Math.max(0.5, hints.line - span), 0.75);
+      overAt.set(hints.line, 0.5);
+      overAt.set(hints.line + span, 0.25);
     }
     const totalP = distFromLadder(totals, overAt);
 
@@ -1036,7 +1051,7 @@
       const z = pHome + pAway || 1;
       const homeSpreads = books.filter((b) => b.kind === 'spread' && b.side === 'home');
       const awaySpreads = books.filter((b) => b.kind === 'spread' && b.side === 'away');
-      const sideMarginDist = (rows, totalProb, maxMargin) => {
+      const sideMarginDist = (rows, totalProb, maxMargin, lineHint) => {
         const anchors = new Map();
         const weights = new Map();
         for (const book of rows) {
@@ -1047,6 +1062,9 @@
           if (anchors.has(book.strike) && weight < (weights.get(book.strike) || 0)) continue;
           anchors.set(book.strike, price);
           weights.set(book.strike, weight);
+        }
+        if (anchors.size === 0 && Number.isFinite(lineHint) && lineHint > 0.5 && lineHint < maxMargin && totalProb > 0) {
+          anchors.set(lineHint, Math.min(totalProb * 0.85, 0.5));
         }
         const points = [{ strike: 0.5, prob: totalProb }];
         let prev = totalProb;
@@ -1085,8 +1103,10 @@
       } else {
         marginP[0] = 0;
       }
-      const homeDist = sideMarginDist(homeSpreads, Math.max(0, homeLeft), range.maxMargin);
-      const awayDist = sideMarginDist(awaySpreads, Math.max(0, awayLeft), range.maxMargin);
+      const favLineHome = (hints && hints.fav && hints.fav.side === 'home' && Number.isFinite(hints.fav.line)) ? hints.fav.line : null;
+      const favLineAway = (hints && hints.fav && hints.fav.side === 'away' && Number.isFinite(hints.fav.line)) ? hints.fav.line : null;
+      const homeDist = sideMarginDist(homeSpreads, Math.max(0, homeLeft), range.maxMargin, favLineHome);
+      const awayDist = sideMarginDist(awaySpreads, Math.max(0, awayLeft), range.maxMargin, favLineAway);
       for (let m = 1; m <= range.maxMargin; m += 1) {
         marginP[m] = homeDist[m] || 0;
         marginP[-m] = awayDist[m] || 0;
@@ -1356,8 +1376,9 @@
 
   function nflHeat(game, books, names, fav, line, live) {
     const spreadAt = fav.side === 'home' ? fav.line : -fav.line;
-    const boardScores = chanceModel(game, books, names, null, false);
-    const liveScores = chanceModel(game, books, names, live);
+    const hints = { fav, line };
+    const boardScores = chanceModel(game, books, names, null, false, hints);
+    const liveScores = chanceModel(game, books, names, live, true, hints);
     const price = (scores) => scores.map((score) => ({
       ...score,
       open: true,
@@ -1446,7 +1467,9 @@
 
   function lineSignature(game) {
     const spread = spreadLabel(game);
-    const total = game && !game.liveLine && Number.isFinite(game.mainTotal) ? game.mainTotal : '';
+    const total = game && !game.liveLine && Number.isFinite(game.mainTotal)
+      ? game.mainTotal
+      : (game && Number.isFinite(game.espnTotal) ? game.espnTotal : '');
     return `${spread}|${total}`;
   }
 
@@ -1481,10 +1504,15 @@
         }
       }
     }
-    const line = totalBook ? totalBook.strike : (Number.isFinite(game.mainTotal) && !game.liveLine ? game.mainTotal : (soccer ? 2.5 : game.sport === 'NHL' ? 5.5 : 44.5));
+    const line = totalBook
+      ? totalBook.strike
+      : (Number.isFinite(game.mainTotal) && !game.liveLine
+        ? game.mainTotal
+        : (Number.isFinite(game.espnTotal) ? game.espnTotal : defaultTotal(game.sport)));
     if (game.sport === 'NFL' && fav.line) return nflHeat(game, books, names, fav, line, live);
-    const board = chanceModel(game, books, names, null, false).map((s) => ({ ...s, pl: books.reduce((n, b) => n + settle(b, s, game.sport), 0) }));
-    const scored = chanceModel(game, books, names, live).map((s) => ({ ...s, pl: books.reduce((n, b) => n + settle(b, s, game.sport), 0) }));
+    const hints = { fav, line };
+    const board = chanceModel(game, books, names, null, false, hints).map((s) => ({ ...s, pl: books.reduce((n, b) => n + settle(b, s, game.sport), 0) }));
+    const scored = chanceModel(game, books, names, live, true, hints).map((s) => ({ ...s, pl: books.reduce((n, b) => n + settle(b, s, game.sport), 0) }));
     const rows = soccer
       ? [
         { id: 'home', label: `${pretty(names.home)} win`, test: (s) => s.home > s.away },
@@ -1586,8 +1614,10 @@
     const fromDigest = digestSpread(game);
     if (fromDigest) return fromDigest;
     const names = halves(game.matchup);
-    if (!names || !Number.isFinite(game.mainAwaySpread) || game.liveLine) return '';
-    const away = Number(game.mainAwaySpread);
+    const away = !game.liveLine && Number.isFinite(game.mainAwaySpread)
+      ? Number(game.mainAwaySpread)
+      : (Number.isFinite(game.espnAwaySpread) ? Number(game.espnAwaySpread) : NaN);
+    if (!names || !Number.isFinite(away)) return '';
     if (away < 0) return `${pretty(names.away)} ${signedLine(away)}`;
     if (away > 0) return `${pretty(names.home)} ${signedLine(-away)}`;
     return 'Pick';
@@ -1760,6 +1790,14 @@
     }
     if (!hit) return rememberLive(game, cached);
     const g = hit.g;
+    if (g.odds) {
+      if (Number.isFinite(g.odds.homeSpread) && !Number.isFinite(game.espnAwaySpread)) {
+        game.espnAwaySpread = hit.flipped ? g.odds.homeSpread : -g.odds.homeSpread;
+      }
+      if (Number.isFinite(g.odds.total) && !Number.isFinite(game.espnTotal)) {
+        game.espnTotal = g.odds.total;
+      }
+    }
     const live = {
       state: g.state,
       detail: g.detail,
@@ -3432,8 +3470,10 @@
       try {
         const live = await espnLive(game) || rememberLive(game, cacheLive(game));
         const prev = heat.maps.get(game.key);
-        if (prev && !prev.error && sameLiveStamp(prev.live, live)) continue;
+        const sig = lineSignature(game);
+        if (prev && !prev.error && sameLiveStamp(prev.live, live) && prev.lineSig === sig) continue;
         heat.maps.set(game.key, buildMap(game, books, live));
+        if (prev && prev.lineSig !== sig) heat.pregameMaps.delete(game.key);
       } catch { /* keep the last good map */ }
       if (built++ % 5 === 0) await idle();
     }

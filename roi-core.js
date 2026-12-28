@@ -124,11 +124,15 @@
     const spread = pair(o.pointSpread, 'line');
     const ml = pair(o.moneyline, 'odds');
     const has = (p) => p.home.open != null && p.home.now != null;
-    if (!has(spread) && !has(ml)) return null;
+    const homeSpread = spread.home.now != null ? spread.home.now : num(o.spread);
+    const total = num(o.overUnder);
+    if (!has(spread) && !has(ml) && homeSpread == null && total == null) return null;
     return {
       provider: (o.provider && (o.provider.displayName || o.provider.name)) || 'ESPN',
       spread: has(spread) ? spread : null,
       ml: has(ml) ? ml : null,
+      homeSpread: Number.isFinite(homeSpread) ? homeSpread : null,
+      total: Number.isFinite(total) && total > 0 ? total : null,
     };
   }
 
