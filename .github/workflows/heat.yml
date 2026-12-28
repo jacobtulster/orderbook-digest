@@ -2,7 +2,7 @@ name: Snapshot heat map
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "*/5 * * * *"
   workflow_dispatch:
   push:
     branches: [main]
@@ -34,10 +34,7 @@ jobs:
           restore-keys: |
             heat-state-
 
-      - name: Count Kalshi and Polymarket house books
-        run: python scripts/heat_cache.py
-
-      - name: Commit snapshot
+      - name: Count and publish Kalshi and Polymarket house books
         run: |
           set -euo pipefail
           git config user.name "orderbook-heat-bot"
@@ -51,22 +48,40 @@ jobs:
               return 0
             fi
             git commit -m "chore: update heat map books"
-            git push origin "HEAD:${branch}"
+            for attempt in 1 2 3 4 5; do
+              if git push origin "HEAD:${branch}"; then
+                return 0
+              fi
+              echo "Push rejected (attempt ${attempt}/5); rebasing onto origin/${branch}..."
+              git fetch origin "${branch}"
+              if git rebase -X theirs "origin/${branch}"; then
+                continue
+              fi
+              git rebase --abort || true
+              sleep $((attempt * 2))
+            done
+            echo "Failed to push after retries"
+            return 1
           }
 
-          if try_commit_push; then
-            exit 0
-          fi
-
-          for attempt in 1 2 3 4 5; do
-            echo "Push rejected (attempt ${attempt}/5); re-running from origin/${branch}..."
-            git fetch origin "${branch}"
-            git reset --hard "origin/${branch}"
+          run_and_push() {
             python scripts/heat_cache.py
-            if try_commit_push; then
-              exit 0
+            try_commit_push
+          }
+
+          t0=$(date +%s)
+          run_and_push
+          elapsed=$(( $(date +%s) - t0 ))
+          echo "Pass 1 finished in ${elapsed}s"
+
+          if [[ "${GITHUB_EVENT_NAME}" == "schedule" || "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]] && (( elapsed < 120 )); then
+            wait=$(( 135 - elapsed ))
+            if (( wait < 30 )); then
+              wait=30
             fi
-            sleep $((attempt * 2))
-          done
-          echo "Failed to push after retries"
-          exit 1
+            echo "Sleeping ${wait}s before pass 2..."
+            sleep "${wait}"
+            t1=$(date +%s)
+            run_and_push
+            echo "Pass 2 finished in $(( $(date +%s) - t1 ))s"
+          fi

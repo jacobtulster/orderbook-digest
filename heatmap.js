@@ -6,7 +6,7 @@
   const FEED = 'https://orderbook-pings.fly.dev';
   const GAMMA = 'https://gamma-api.polymarket.com';
   const POLY = 'https://data-api.polymarket.com/v2';
-  const TRADE_MS = 45000;
+  const TRADE_MS = 30000;
   const SCORE_MS = 20000;
   const DIGEST_MS = 30000;
   const POOL = 4;

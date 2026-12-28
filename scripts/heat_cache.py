@@ -72,6 +72,7 @@ _state = {"updatedAt": None, "building": True, "primed": False, "ready": 0, "tot
 _books = {}
 _game_books = {}
 _poly_events = {}
+_poly_slugs = {}
 _started = False
 _ready_once = False
 
@@ -626,6 +627,7 @@ def empty_book(meta):
         "contracts": 0.0,
         "trades": 0,
         "lastTs": 0,
+        "lastVol": None,
         "seen": set(),
         "primed": False,
     }
@@ -908,6 +910,47 @@ def find_poly(matchup, names, start_ms, game=None):
 
 def find_poly_uncached(matchup, names, start_ms, game=None):
     sport = (game or {}).get("sport") or ""
+    game_key = (game or {}).get("key")
+    start_ms = game_start_ms(game, start_ms)
+
+    def load_with_more(slug, first_event=None):
+        out = []
+        if first_event is not None:
+            out.append(first_event)
+            extras = (f"{slug}-more-markets",)
+        else:
+            extras = (slug, f"{slug}-more-markets")
+        for event_slug in extras:
+            try:
+                rows = get(f"{GAMMA}/events?slug={urllib.parse.quote(event_slug)}", tries=2)
+            except Exception:
+                continue
+            if rows:
+                out.append(rows[0])
+        return out
+
+    if game_key:
+        with _lock:
+            cached_slug = _poly_slugs.get(game_key)
+        if cached_slug:
+            out = load_with_more(cached_slug)
+            if out and poly_event_fits(game, out[0], start_ms):
+                return out
+            with _lock:
+                _poly_slugs.pop(game_key, None)
+
+    for slug in slug_candidates(game or {}):
+        try:
+            rows = get(f"{GAMMA}/events?slug={urllib.parse.quote(slug)}", tries=2)
+        except Exception:
+            rows = []
+        if rows and poly_event_fits(game, rows[0], start_ms):
+            matched_slug = rows[0].get("slug") or slug
+            if game_key:
+                with _lock:
+                    _poly_slugs[game_key] = matched_slug
+            return load_with_more(matched_slug, first_event=rows[0])
+
     queries = [f"{sport} {names[0]} {names[1]}", f"{names[0]} {names[1]}", f"{tokens(names[0])[-1]} {tokens(names[1])[-1]}"]
     if game and game.get("sub"):
         queries.append(str(game["sub"]).split("(")[0])
@@ -915,16 +958,6 @@ def find_poly_uncached(matchup, names, start_ms, game=None):
     if all(nicks):
         queries.append(f"{sport} {' '.join(nicks)}")
         queries.append(" ".join(nicks))
-    start_ms = game_start_ms(game, start_ms)
-    found = []
-    for slug in slug_candidates(game or {}):
-        try:
-            rows = get(f"{GAMMA}/events?slug={urllib.parse.quote(slug)}", tries=2)
-        except Exception:
-            rows = []
-        if rows:
-            found.append(rows[0])
-            break
     events, seen = [], set()
     for query in queries:
         try:
@@ -954,24 +987,16 @@ def find_poly_uncached(matchup, names, start_ms, game=None):
         if hours > 36:
             continue
         ranked.append((rank - hours / 100, event))
-    if found and not poly_event_fits(game, found[0], start_ms):
-        found = []
-    if found:
-        slug = found[0].get("slug")
-    elif ranked:
-        ranked.sort(key=lambda row: row[0], reverse=True)
-        slug = ranked[0][1].get("slug")
-    else:
+    if not ranked:
         return []
-    out = []
-    for event_slug in (slug, f"{slug}-more-markets"):
-        try:
-            rows = get(f"{GAMMA}/events?slug={urllib.parse.quote(event_slug)}", tries=3)
-        except Exception:
-            continue
-        if rows:
-            out.append(rows[0])
-    return out
+    ranked.sort(key=lambda row: row[0], reverse=True)
+    slug = ranked[0][1].get("slug")
+    if not slug:
+        return []
+    if game_key:
+        with _lock:
+            _poly_slugs[game_key] = slug
+    return load_with_more(slug)
 
 
 def kalshi_books(game, market_workers=3):
@@ -987,31 +1012,45 @@ def kalshi_books(game, market_workers=3):
         time.sleep(0.08)
         jobs = []
         for market in markets:
-            if float(market.get("volume_fp") or 0) <= 0:
+            vol = float(market.get("volume_fp") or 0)
+            if vol <= 0:
                 continue
             title = f"{market.get('title') or ''} {market.get('yes_sub_title') or ''}"
             if skip_market(title):
                 continue
             key = market["ticker"]
+            last_price = float(market.get("last_price_dollars") or 0)
+            skip = False
             with _lock:
                 if key not in _books:
                     meta = parse_kalshi(kind, market, names)
                     _books[key] = empty_book({**meta, "ticker": key, "source": "Kalshi"})
                 else:
-                    _books[key]["last"] = float(market.get("last_price_dollars") or _books[key].get("last") or 0)
-            jobs.append(key)
-        def pull(key):
+                    if last_price > 0:
+                        _books[key]["last"] = last_price
+                    prev_vol = _books[key].get("lastVol")
+                    if _books[key]["primed"] and prev_vol is not None and abs(vol - prev_vol) < 1e-6:
+                        books.append(public_book(_books[key]))
+                        skip = True
+            if not skip:
+                jobs.append((key, vol))
+        def pull(item):
+            key, vol = item
             with _lock:
                 book = _books[key]
             try:
                 load_kalshi_trades(book)
             except Exception:
                 return None
-            return public_book(book) if book["primed"] else None
-        with ThreadPoolExecutor(max_workers=market_workers) as pool:
-            for book in pool.map(pull, jobs):
-                if book:
-                    books.append(book)
+            if not book["primed"]:
+                return None
+            book["lastVol"] = vol
+            return public_book(book)
+        if jobs:
+            with ThreadPoolExecutor(max_workers=market_workers) as pool:
+                for book in pool.map(pull, jobs):
+                    if book:
+                        books.append(book)
     with _lock:
         _game_books[game["key"]] = [book["ticker"] for book in books]
     return books
@@ -1025,7 +1064,8 @@ def poly_books(game, market_workers=3):
         poly_names = halves(event.get("title") or "") or names
         flipped = poly_flipped(game, event, names, poly_names)
         for market in event.get("markets") or []:
-            if not market.get("conditionId") or float(market.get("volume") or 0) <= 0:
+            vol = float(market.get("volume") or 0)
+            if not market.get("conditionId") or vol <= 0:
                 continue
             meta = classify_poly(market, poly_names)
             if not meta or not poly_book_fits(game, meta.get("label") or market.get("question") or "", event.get("slug")):
@@ -1033,24 +1073,36 @@ def poly_books(game, market_workers=3):
             if flipped and meta.get("side") in ("home", "away"):
                 meta["side"] = "away" if meta["side"] == "home" else "home"
             key = f"poly:{market['conditionId']}"
+            skip = False
             with _lock:
                 if key not in _books:
                     _books[key] = empty_book({**meta, "ticker": key, "conditionId": market["conditionId"], "source": "Polymarket", "slug": event.get("slug")})
                 else:
-                    _books[key]["last"] = meta.get("last") or _books[key].get("last") or 0
-            jobs.append(key)
-    def pull(key):
+                    if meta.get("last"):
+                        _books[key]["last"] = meta["last"]
+                    prev_vol = _books[key].get("lastVol")
+                    if _books[key]["primed"] and prev_vol is not None and abs(vol - prev_vol) < 0.01:
+                        books.append(public_book(_books[key]))
+                        skip = True
+            if not skip:
+                jobs.append((key, vol))
+    def pull(item):
+        key, vol = item
         with _lock:
             book = _books[key]
         try:
             load_poly_trades(book)
         except Exception:
             return None
-        return public_book(book) if book["primed"] else None
-    with ThreadPoolExecutor(max_workers=market_workers) as pool:
-        for book in pool.map(pull, jobs):
-            if book:
-                books.append(book)
+        if not book["primed"]:
+            return None
+        book["lastVol"] = vol
+        return public_book(book)
+    if jobs:
+        with ThreadPoolExecutor(max_workers=market_workers) as pool:
+            for book in pool.map(pull, jobs):
+                if book:
+                    books.append(book)
     with _lock:
         known = _game_books.get(game["key"]) or []
         _game_books[game["key"]] = list(dict.fromkeys(known + [book["ticker"] for book in books]))
@@ -1123,6 +1175,8 @@ def restore_book(raw):
     book["contracts"] = float(raw.get("contracts") or 0)
     book["trades"] = int(raw.get("trades") or 0)
     book["lastTs"] = int(raw.get("lastTs") or 0)
+    raw_vol = raw.get("lastVol")
+    book["lastVol"] = float(raw_vol) if raw_vol is not None else None
     book["seen"] = set(raw.get("seen") or [])
     book["primed"] = bool(raw.get("primed"))
     return book
@@ -1141,24 +1195,28 @@ def restore_state():
         if key and raw:
             _books[key] = restore_book(raw)
     _game_books.update(saved.get("games") or {})
+    _poly_slugs.update(saved.get("polySlugs") or {})
     _ready_once = bool(saved.get("primed"))
 
 
 def save_state():
-    payload = {
-        "primed": _ready_once,
-        "books": {
-            key: {
-                **public_book(book),
-                "conditionId": book.get("conditionId"),
-                "lastTs": book.get("lastTs") or 0,
-                "primed": bool(book.get("primed")),
-                "seen": list(book.get("seen") or []),
-            }
-            for key, book in _books.items()
-        },
-        "games": _game_books,
-    }
+    with _lock:
+        payload = {
+            "primed": _ready_once,
+            "books": {
+                key: {
+                    **public_book(book),
+                    "conditionId": book.get("conditionId"),
+                    "lastTs": book.get("lastTs") or 0,
+                    "lastVol": book.get("lastVol"),
+                    "primed": bool(book.get("primed")),
+                    "seen": list(book.get("seen") or []),
+                }
+                for key, book in _books.items()
+            },
+            "games": dict(_game_books),
+            "polySlugs": dict(_poly_slugs),
+        }
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     tmp = STATE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
@@ -1248,6 +1306,9 @@ def prune_state(games):
         for key in list(_game_books.keys()):
             if key not in keep_games:
                 _game_books.pop(key, None)
+        for key in list(_poly_slugs.keys()):
+            if key not in keep_games:
+                _poly_slugs.pop(key, None)
         for key in list(_books.keys()):
             if key not in keep_books:
                 _books.pop(key, None)
