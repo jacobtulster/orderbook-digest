@@ -2894,13 +2894,16 @@
     const mid = cells[1] && cells[1][0];
     const bot = cells[cells.length - 1] && cells[cells.length - 1][0];
     if (!top || !mid || !bot || top.pl == null || mid.pl == null || bot.pl == null) return false;
-    return top.badge === "BOOK'S BEST" && top.pl >= 1000 && mid.pl < 0 && bot.pl < mid.pl && bot.pl <= -1000;
+    const nearZeroOrNeg = mid.pl < 0 || (mid.pl < 1000 && mid.pl <= top.pl * 0.15);
+    return top.badge === "BOOK'S BEST" && top.pl >= 1000 && nearZeroOrNeg && bot.pl < mid.pl && bot.pl <= -1000;
   }
 
   function capFlatTen(score, map, side, sport) {
+    if (score == null) return score;
+    const gap = leftColumnGap(map, side);
+    if (side === 'FAV' && gap != null && gap <= 0) return Math.min(score, 5);
     const cleanFav = side === 'FAV' && cleanFavLeftColumn(map);
     if (score !== 10) return cleanFav && score < 8 ? 8 : score;
-    const gap = leftColumnGap(map, side);
     const nhl = sportKey(sport) === 'NHL';
     const ten = nhl ? 80000 : 200000;
     const eight = nhl ? 40000 : 100000;
