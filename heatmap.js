@@ -63,7 +63,7 @@
     { sport: 'MLB', league: 'MLB', kind: 'baseball' },
     { sport: 'NHL', league: 'NHL', kind: 'hockey' },
   ];
-  const SOCCER_SQUARE = 100000;
+  const SOCCER_SQUARE = 60000;
 
   const view = document.getElementById('heatView');
   const grid = document.getElementById('heatGrid');
@@ -3786,7 +3786,7 @@
     for (const game of soccer) mergeGame(games, game);
     heat.games = games.sort((a, b) => (a.startMs || 0) - (b.startMs || 0));
     heat.slateAt = Date.now();
-    heat.slateNote = `${us.length} US games from 4casters · ${kalshiUs.length} US games from Kalshi · uncapped soccer ±$100K+ pregame`;
+    heat.slateNote = `${us.length} US games from 4casters · ${kalshiUs.length} US games from Kalshi · uncapped soccer ±$60K+ pregame`;
     rebuildChangedLines();
   }
 
