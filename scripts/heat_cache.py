@@ -113,7 +113,22 @@ def stamp(days=0):
 
 def on_board(ticker):
     text = str(ticker or "")
-    return any(stamp(delta) in text for delta in (-1, 0, 1))
+    return any(stamp(delta) in text for delta in (-1, 0))
+
+
+def recent_game(row):
+    yesterday = (datetime.now(timezone.utc) - timedelta(hours=5) - timedelta(days=1)).date()
+    start = (row or {}).get("startMs")
+    if start:
+        try:
+            day = (datetime.fromtimestamp(float(start) / 1000.0, tz=timezone.utc) - timedelta(hours=5)).date()
+            return day >= yesterday
+        except Exception:
+            pass
+    parsed = ticker_day((row or {}).get("event") or (row or {}).get("key"))
+    if parsed:
+        return parsed.date() >= yesterday
+    return True
 
 
 def halves(matchup):
@@ -327,13 +342,10 @@ def attach_pregame(row, previous=None):
     if game_started(row):
         if kept:
             row["pregameBooks"] = kept
-        elif ((previous.get("live") or {}).get("state") == "pre") and previous.get("books"):
+        elif previous.get("books") and (not game_started(previous) or (previous.get("live") or {}).get("state") == "pre"):
             row["pregameBooks"] = compact_pregame(previous.get("books"))
         return row
-    if row.get("books"):
-        row["pregameBooks"] = compact_pregame(row.get("books"))
-    elif kept:
-        row["pregameBooks"] = kept
+    row.pop("pregameBooks", None)
     return row
 
 
@@ -884,11 +896,13 @@ def poly_flipped(game, event, names, poly_names):
 
 def find_poly(matchup, names, start_ms, game=None):
     cache_key = (game or {}).get("key") or matchup
-    hit = _poly_events.get(cache_key)
+    with _lock:
+        hit = _poly_events.get(cache_key)
     if hit and time.time() - hit[0] < 180:
         return hit[1]
     found = find_poly_uncached(matchup, names, start_ms, game)
-    _poly_events[cache_key] = (time.time(), found)
+    with _lock:
+        _poly_events[cache_key] = (time.time(), found)
     return found
 
 
@@ -960,7 +974,7 @@ def find_poly_uncached(matchup, names, start_ms, game=None):
     return out
 
 
-def kalshi_books(game):
+def kalshi_books(game, market_workers=3):
     names = halves(game["matchup"])
     books = []
     suffix = "-".join(game["event"].split("-")[1:])
@@ -979,27 +993,31 @@ def kalshi_books(game):
             if skip_market(title):
                 continue
             key = market["ticker"]
-            if key not in _books:
-                meta = parse_kalshi(kind, market, names)
-                _books[key] = empty_book({**meta, "ticker": key, "source": "Kalshi"})
-            else:
-                _books[key]["last"] = float(market.get("last_price_dollars") or _books[key].get("last") or 0)
+            with _lock:
+                if key not in _books:
+                    meta = parse_kalshi(kind, market, names)
+                    _books[key] = empty_book({**meta, "ticker": key, "source": "Kalshi"})
+                else:
+                    _books[key]["last"] = float(market.get("last_price_dollars") or _books[key].get("last") or 0)
             jobs.append(key)
         def pull(key):
+            with _lock:
+                book = _books[key]
             try:
-                load_kalshi_trades(_books[key])
+                load_kalshi_trades(book)
             except Exception:
                 return None
-            return public_book(_books[key]) if _books[key]["primed"] else None
-        with ThreadPoolExecutor(max_workers=3) as pool:
+            return public_book(book) if book["primed"] else None
+        with ThreadPoolExecutor(max_workers=market_workers) as pool:
             for book in pool.map(pull, jobs):
                 if book:
                     books.append(book)
-    _game_books[game["key"]] = [book["ticker"] for book in books]
+    with _lock:
+        _game_books[game["key"]] = [book["ticker"] for book in books]
     return books
 
 
-def poly_books(game):
+def poly_books(game, market_workers=3):
     names = halves(game["matchup"])
     books = []
     jobs = []
@@ -1015,23 +1033,27 @@ def poly_books(game):
             if flipped and meta.get("side") in ("home", "away"):
                 meta["side"] = "away" if meta["side"] == "home" else "home"
             key = f"poly:{market['conditionId']}"
-            if key not in _books:
-                _books[key] = empty_book({**meta, "ticker": key, "conditionId": market["conditionId"], "source": "Polymarket", "slug": event.get("slug")})
-            else:
-                _books[key]["last"] = meta.get("last") or _books[key].get("last") or 0
+            with _lock:
+                if key not in _books:
+                    _books[key] = empty_book({**meta, "ticker": key, "conditionId": market["conditionId"], "source": "Polymarket", "slug": event.get("slug")})
+                else:
+                    _books[key]["last"] = meta.get("last") or _books[key].get("last") or 0
             jobs.append(key)
     def pull(key):
+        with _lock:
+            book = _books[key]
         try:
-            load_poly_trades(_books[key])
+            load_poly_trades(book)
         except Exception:
             return None
-        return public_book(_books[key]) if _books[key]["primed"] else None
-    with ThreadPoolExecutor(max_workers=3) as pool:
+        return public_book(book) if book["primed"] else None
+    with ThreadPoolExecutor(max_workers=market_workers) as pool:
         for book in pool.map(pull, jobs):
             if book:
                 books.append(book)
-    known = _game_books.get(game["key"]) or []
-    _game_books[game["key"]] = list(dict.fromkeys(known + [book["ticker"] for book in books]))
+    with _lock:
+        known = _game_books.get(game["key"]) or []
+        _game_books[game["key"]] = list(dict.fromkeys(known + [book["ticker"] for book in books]))
     return books
 
 
@@ -1212,12 +1234,31 @@ def publish_lives():
     return boards
 
 
-def cycle():
+def prune_state(games):
+    keep_games = {row["key"] for row in games or [] if row.get("key")}
+    keep_books = set()
+    for row in games or []:
+        for book in (row.get("books") or []):
+            if book.get("ticker"):
+                keep_books.add(book["ticker"])
+        for book in (row.get("pregameBooks") or []):
+            if book.get("ticker"):
+                keep_books.add(book["ticker"])
+    with _lock:
+        for key in list(_game_books.keys()):
+            if key not in keep_games:
+                _game_books.pop(key, None)
+        for key in list(_books.keys()):
+            if key not in keep_books:
+                _books.pop(key, None)
+
+
+def cycle(batch=False):
     global _ready_once
-    boards = publish_lives()
+    boards = load_scoreboards() if batch else publish_lives()
     found = discover()
     refreshing = _ready_once and bool(_state.get("games"))
-    previous = {row["key"]: row for row in (_state.get("games") or [])}
+    previous = {row["key"]: row for row in (_state.get("games") or []) if recent_game(row)}
     seen = {game["key"] for game in found}
     for key, row in previous.items():
         if key in seen:
@@ -1230,13 +1271,16 @@ def cycle():
             "sub": row.get("sub") or "",
             "startMs": row.get("startMs"),
         })
+    found = [game for game in found if recent_game(game)]
     with _lock:
         _state["total"] = len(found)
         if not refreshing:
             _state["building"] = True
             _state["ready"] = 0
-    done = []
-    for game in found:
+
+    market_workers = 2 if batch else 3
+
+    def fetch_game(game):
         prev = previous.get(game["key"]) or {}
         row = {
             "key": game["key"],
@@ -1253,6 +1297,31 @@ def cycle():
                 if book.get("source") != "Polymarket" or poly_book_fits(game, book.get("label") or "", book.get("slug"))
             ]
             attach_pregame(row, prev)
+            return row, True
+        books = []
+        try:
+            books.extend(kalshi_books(game, market_workers=market_workers))
+        except Exception:
+            pass
+        try:
+            books.extend(poly_books(game, market_workers=market_workers))
+        except Exception:
+            pass
+        row["books"] = books
+        apply_live(row, boards, prev)
+        attach_pregame(row, prev)
+        return row, False
+
+    done = []
+    if batch:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for row, kept in pool.map(fetch_game, found):
+                done.append(row)
+                tag = "keep" if kept else ("refresh" if refreshing else "count")
+                print(f"heat cache {tag} {len(done)}/{len(found)} {row['matchup']} books {len(row['books'])}", flush=True)
+    else:
+        for game in found:
+            row, kept = fetch_game(game)
             done.append(row)
             if refreshing:
                 merged = []
@@ -1267,41 +1336,15 @@ def cycle():
             else:
                 publish(done, True)
             save_state()
-            print(f"heat cache keep {len(done)}/{len(found)} {game['matchup']} books {len(row['books'])}", flush=True)
-            continue
-        books = []
-        try:
-            books.extend(kalshi_books(game))
-        except Exception:
-            pass
-        try:
-            books.extend(poly_books(game))
-        except Exception:
-            pass
-        row["books"] = books
-        apply_live(row, boards, prev)
-        attach_pregame(row, prev)
-        done.append(row)
-        if refreshing:
-            merged = []
-            seen = set()
-            for item in done:
-                merged.append(item)
-                seen.add(item["key"])
-            for key, item in previous.items():
-                if key not in seen:
-                    merged.append(apply_live(dict(item), boards, item))
-            publish(merged, False)
-        else:
-            publish(done, True)
-        save_state()
-        mode = "refresh" if refreshing else "count"
-        print(f"heat cache {mode} {len(done)}/{len(found)} {game['matchup']} books {len(books)}", flush=True)
+            tag = "keep" if kept else ("refresh" if refreshing else "count")
+            print(f"heat cache {tag} {len(done)}/{len(found)} {row['matchup']} books {len(row['books'])}", flush=True)
     _ready_once = True
     boards = load_scoreboards()
-    done = [attach_pregame(apply_live(dict(row), boards, row), row) for row in done]
+    done = [attach_pregame(apply_live(dict(row), boards, previous.get(row["key"]) or row), previous.get(row["key"]) or row) for row in done]
+    done = [row for row in done if recent_game(row)]
     publish(done, False)
     write_live(done, boards)
+    prune_state(done)
     save_state()
 
 
@@ -1324,7 +1367,7 @@ if __name__ == "__main__":
                 _state.update(saved)
         except Exception:
             pass
-    cycle()
+    cycle(batch=True)
     snap = snapshot()
     if snap.get("building") or not snap.get("games"):
         raise SystemExit("heat cache did not finish")

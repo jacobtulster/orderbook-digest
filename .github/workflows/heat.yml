@@ -26,6 +26,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Cache incremental trade state
+        uses: actions/cache@v4
+        with:
+          path: heat/state.json
+          key: heat-state-${{ github.run_id }}
+          restore-keys: |
+            heat-state-
+
       - name: Count Kalshi and Polymarket house books
         run: python scripts/heat_cache.py
 

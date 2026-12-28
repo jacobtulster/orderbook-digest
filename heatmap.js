@@ -986,14 +986,15 @@
     return 44.5;
   }
 
-  function chanceModel(game, books, names, live, constrain = true, hints = null) {
+  function scoreDists(game, books, hints = null) {
     const soccer = game.sport === 'SOCCER' || game.sport === 'MLS';
     const range = sportRange(game.sport);
     const totals = [];
     for (let t = 0; t <= range.maxTotal; t += 1) totals.push(t);
     const overAt = new Map();
     const overWeight = new Map();
-    for (const book of books.filter((b) => b.kind === 'total' && Number.isFinite(b.strike))) {
+    for (const book of books) {
+      if (book.kind !== 'total' || !Number.isFinite(book.strike)) continue;
       const price = quotedYes(book);
       if (price == null) continue;
       const weight = Number(book.dollars) || 0;
@@ -1113,30 +1114,156 @@
       }
     }
     const mSum = margins.reduce((n, m) => n + (marginP[m] || 0), 0) || 1;
-    for (const m of margins) marginP[m] = (marginP[m] || 0) / mSum;
+    const marginArr = new Float64Array(2 * range.maxMargin + 1);
+    for (const m of margins) marginArr[m + range.maxMargin] = (marginP[m] || 0) / mSum;
+    const totalArr = new Float64Array(range.maxTotal + 1);
+    for (let t = 0; t <= range.maxTotal; t += 1) totalArr[t] = totalP[t] || 0;
+    return { range, marginArr, totalArr };
+  }
 
-    const scores = [];
-    for (let away = 0; away <= range.maxScore; away += 1) {
-      for (let home = 0; home <= range.maxScore; home += 1) {
-        const score = { away, home, total: away + home, marginHome: home - away };
-        const finalTie = !!(live && live.state === 'post' && Number(live.away) === Number(live.home));
-        if (!tiesAllowed(game.sport) && score.home === score.away && !finalTie) continue;
-        if (constrain && !stillPossible(score, live)) continue;
-        if (Math.abs(score.marginHome) > range.maxMargin || score.total > range.maxTotal) continue;
-        const p = (marginP[score.marginHome] || 0) * (totalP[score.total] || 0);
-        scores.push({ ...score, p });
+  function plTables(books, sport, range) {
+    const maxMargin = range.maxMargin;
+    const marginTbl = new Float64Array(2 * maxMargin + 1);
+    const totalTbl = new Float64Array(range.maxTotal + 1);
+    const isNfl = sport === 'NFL';
+    for (const b of books) {
+      const hy = b.houseYes;
+      const hn = b.houseNo;
+      if (b.kind === 'total') {
+        const strike = b.strike;
+        for (let t = 0; t <= range.maxTotal; t += 1) {
+          totalTbl[t] += t > strike ? hy : hn;
+        }
+      } else if (b.kind === 'ml') {
+        const side = b.side;
+        for (let m = -maxMargin; m <= maxMargin; m += 1) {
+          if (isNfl && side !== 'tie' && m === 0) continue;
+          const win = side === 'tie' ? m === 0 : (side === 'home' ? m > 0 : m < 0);
+          marginTbl[m + maxMargin] += win ? hy : hn;
+        }
+      } else if (b.kind === 'spread') {
+        const homeSide = b.side === 'home';
+        const strike = b.strike;
+        for (let m = -maxMargin; m <= maxMargin; m += 1) {
+          const margin = homeSide ? m : -m;
+          marginTbl[m + maxMargin] += margin > strike ? hy : hn;
+        }
       }
     }
-    if (constrain && live && live.state === 'post' && scores.length) {
-      for (const s of scores) s.p = 1 / scores.length;
+    return { marginTbl, totalTbl };
+  }
+
+  function scoreMatrix(game, books, live, hints = null) {
+    const { range, marginArr, totalArr } = scoreDists(game, books, hints);
+    const { marginTbl, totalTbl } = plTables(books, game.sport, range);
+    const maxMargin = range.maxMargin;
+    const maxTotal = range.maxTotal;
+    const maxScore = range.maxScore;
+    const allowTie = tiesAllowed(game.sport);
+    const hasLive = !!(live && live.away != null && live.home != null);
+    const isPost = !!(live && live.state === 'post');
+    const liveAway = hasLive ? live.away : 0;
+    const liveHome = hasLive ? live.home : 0;
+    const finalTie = !!(isPost && Number(live.away) === Number(live.home));
+
+    const board = [];
+    const liveOnly = [];
+    let boardZ = 0;
+    let liveZ = 0;
+    let liveCount = 0;
+    let maxScoreAbsPl = 0;
+
+    for (let away = 0; away <= maxScore; away += 1) {
+      const homeMin = Math.max(0, away - maxMargin);
+      const homeMax = Math.min(maxScore, away + maxMargin, maxTotal - away);
+      if (homeMin > homeMax) continue;
+      for (let home = homeMin; home <= homeMax; home += 1) {
+        const marginHome = home - away;
+        const isTie = marginHome === 0;
+        const inBoard = allowTie || !isTie;
+        const possible = !hasLive || (isPost ? (away === liveAway && home === liveHome) : (away >= liveAway && home >= liveHome));
+        const inLive = possible && (allowTie || !isTie || finalTie);
+        if (!inBoard && !inLive) continue;
+        const total = away + home;
+        const mIdx = marginHome + maxMargin;
+        const rawP = marginArr[mIdx] * totalArr[total];
+        const pl = marginTbl[mIdx] + totalTbl[total];
+        if (inBoard) {
+          boardZ += rawP;
+          const absPl = pl < 0 ? -pl : pl;
+          if (absPl > maxScoreAbsPl) maxScoreAbsPl = absPl;
+        }
+        if (inLive) {
+          liveZ += rawP;
+          liveCount += 1;
+        }
+        const entry = { away, home, total, marginHome, pl, pre: rawP, p: inLive ? rawP : 0, open: inLive };
+        if (inBoard) board.push(entry);
+        else liveOnly.push(entry);
+      }
+    }
+
+    const boardCount = board.length;
+    const invBoardZ = boardZ > 0 ? 1 / boardZ : 0;
+    const invBoardCount = boardCount ? 1 / boardCount : 0;
+    const invLiveZ = liveZ > 0 ? 1 / liveZ : 0;
+    const invLiveCount = liveCount ? 1 / liveCount : 0;
+
+    for (let i = 0; i < boardCount; i += 1) {
+      const s = board[i];
+      s.pre = boardZ > 0 ? s.pre * invBoardZ : invBoardCount;
+      if (s.open) {
+        s.p = isPost ? invLiveCount : (liveZ > 0 ? s.p * invLiveZ : invLiveCount);
+      }
+    }
+    for (let i = 0; i < liveOnly.length; i += 1) {
+      const s = liveOnly[i];
+      s.pre = 0;
+      s.p = isPost ? invLiveCount : (liveZ > 0 ? s.p * invLiveZ : invLiveCount);
+    }
+
+    return { board, liveOnly, range, marginTbl, totalTbl, maxScoreAbsPl, liveCount };
+  }
+
+  function chanceModel(game, books, names, live, constrain = true, hints = null) {
+    const { range, marginArr, totalArr } = scoreDists(game, books, hints);
+    const maxMargin = range.maxMargin;
+    const maxTotal = range.maxTotal;
+    const maxScore = range.maxScore;
+    const allowTie = tiesAllowed(game.sport);
+    const isPost = !!(constrain && live && live.state === 'post');
+    const finalTie = !!(live && live.state === 'post' && Number(live.away) === Number(live.home));
+    const hasLive = !!(constrain && live && live.away != null && live.home != null);
+    const liveAway = hasLive ? live.away : 0;
+    const liveHome = hasLive ? live.home : 0;
+    const scores = [];
+    let z = 0;
+    for (let away = 0; away <= maxScore; away += 1) {
+      const homeMin = Math.max(0, away - maxMargin);
+      const homeMax = Math.min(maxScore, away + maxMargin, maxTotal - away);
+      if (homeMin > homeMax) continue;
+      for (let home = homeMin; home <= homeMax; home += 1) {
+        const marginHome = home - away;
+        if (!allowTie && marginHome === 0 && !finalTie) continue;
+        if (hasLive && (isPost ? (away !== liveAway || home !== liveHome) : (away < liveAway || home < liveHome))) continue;
+        const total = away + home;
+        const p = marginArr[marginHome + maxMargin] * totalArr[total];
+        z += p;
+        scores.push({ away, home, total, marginHome, p });
+      }
+    }
+    if (isPost && scores.length) {
+      const u = 1 / scores.length;
+      for (let i = 0; i < scores.length; i += 1) scores[i].p = u;
       return scores;
     }
-    const z = scores.reduce((n, s) => n + s.p, 0);
     if (!z && scores.length) {
-      for (const s of scores) s.p = 1 / scores.length;
+      const u = 1 / scores.length;
+      for (let i = 0; i < scores.length; i += 1) scores[i].p = u;
       return scores;
     }
-    for (const s of scores) s.p /= z || 1;
+    const inv = 1 / (z || 1);
+    for (let i = 0; i < scores.length; i += 1) scores[i].p *= inv;
     return scores;
   }
 
@@ -1377,67 +1504,103 @@
   function nflHeat(game, books, names, fav, line, live) {
     const spreadAt = fav.side === 'home' ? fav.line : -fav.line;
     const hints = { fav, line };
-    const boardScores = chanceModel(game, books, names, null, false, hints);
-    const liveScores = chanceModel(game, books, names, live, true, hints);
-    const price = (scores) => scores.map((score) => ({
-      ...score,
-      open: true,
-      pl: marginPl(books, score.marginHome, game.sport) + totalPl(books, score.total, game.sport),
-    }));
-    const board = price(boardScores);
-    const scored = price(liveScores).map((score) => ({ ...score, open: stillPossible(score, live) }));
-    const liveByKey = new Map(scored.map((score) => [`${score.away}-${score.home}`, score]));
-    const liveLocked = !!(live && (live.state === 'in' || live.state === 'post') && scored.length);
-    const source = liveLocked || scored.some((score) => score.p > 0) ? scored : board;
-    const range = sportRange(game.sport);
+    const { board, liveOnly, range, marginTbl, totalTbl, maxScoreAbsPl, liveCount } = scoreMatrix(game, books, live, hints);
+    const maxMargin = range.maxMargin;
+    const maxTotal = range.maxTotal;
+    const liveLocked = !!(live && (live.state === 'in' || live.state === 'post') && liveCount > 0);
+    let useLive = liveLocked;
+    if (!useLive) {
+      for (let i = 0; i < board.length; i += 1) if (board[i].open && board[i].p > 0) { useLive = true; break; }
+      if (!useLive) for (let i = 0; i < liveOnly.length; i += 1) if (liveOnly[i].p > 0) { useLive = true; break; }
+    }
+    const marginChance = new Float64Array(2 * maxMargin + 1);
+    const totalChance = new Float64Array(maxTotal + 1);
+    let weight = 0;
+    let pos = 0;
+    const addSource = (s) => {
+      const p = useLive ? s.p : s.pre;
+      marginChance[s.marginHome + maxMargin] += p;
+      totalChance[s.total] += p;
+      weight += s.pl * p;
+      if (s.pl > 0) pos += p;
+    };
+    for (let i = 0; i < board.length; i += 1) {
+      const s = board[i];
+      if (!useLive || s.open) addSource(s);
+    }
+    if (useLive) {
+      for (let i = 0; i < liveOnly.length; i += 1) addSource(liveOnly[i]);
+    }
     const rows = [];
-    for (let margin = -range.maxMargin; margin <= range.maxMargin; margin += 1) {
+    for (let margin = -maxMargin; margin <= maxMargin; margin += 1) {
       rows.push({
-        lo: margin === -range.maxMargin ? null : margin - 0.5,
-        hi: margin === range.maxMargin ? null : margin + 0.5,
-        chance: source.filter((score) => score.marginHome === margin).reduce((n, score) => n + score.p, 0),
-        result: marginPl(books, margin, game.sport),
+        lo: margin === -maxMargin ? null : margin - 0.5,
+        hi: margin === maxMargin ? null : margin + 0.5,
+        chance: marginChance[margin + maxMargin],
+        result: marginTbl[margin + maxMargin],
       });
     }
     const cols = [];
-    for (let total = 0; total <= range.maxTotal; total += 1) {
+    for (let total = 0; total <= maxTotal; total += 1) {
       cols.push({
         lo: total === 0 ? null : total - 0.5,
-        hi: total === range.maxTotal ? null : total + 0.5,
-        chance: source.filter((score) => score.total === total).reduce((n, score) => n + score.p, 0),
-        result: totalPl(books, total, game.sport),
+        hi: total === maxTotal ? null : total + 0.5,
+        chance: totalChance[total],
+        result: totalTbl[total],
       });
     }
     const overview = nflOverview(nflMatrix(rows, cols, spreadAt, line), spreadAt, line);
     const settled = !!(live && live.state === 'post');
-    const cells = overview.rows.map((row) => overview.cols.map((col) => {
-      const hit = source.filter((score) => bandHas(row, score.marginHome) && bandHas(col, score.total));
-      if (!hit.length) return { pl: null, p: 0, n: 0, open: false, badge: '' };
-      return { pl: row.result + col.result, p: row.chance * col.chance, n: hit.length, open: true, badge: '' };
+    const nRows = overview.rows.length;
+    const nCols = overview.cols.length;
+    const srcCount = Array.from({ length: nRows }, () => new Int32Array(nCols));
+    const rankFirst = Array.from({ length: nRows }, () => new Array(nCols).fill(null));
+    const findRow = (m) => {
+      for (let i = 0; i < nRows; i += 1) if (bandHas(overview.rows[i], m)) return i;
+      return -1;
+    };
+    const findCol = (t) => {
+      for (let j = 0; j < nCols; j += 1) if (bandHas(overview.cols[j], t)) return j;
+      return -1;
+    };
+    const tally = (s, inSrc, inRank) => {
+      const ri = findRow(s.marginHome);
+      if (ri < 0) return;
+      const cj = findCol(s.total);
+      if (cj < 0) return;
+      if (inSrc) srcCount[ri][cj] += 1;
+      if (inRank && !rankFirst[ri][cj]) rankFirst[ri][cj] = s;
+    };
+    for (let i = 0; i < board.length; i += 1) {
+      const s = board[i];
+      const inSrc = !useLive || s.open;
+      const inRank = settled || inSrc;
+      if (inSrc || inRank) tally(s, inSrc, inRank);
+    }
+    if (useLive) {
+      for (let i = 0; i < liveOnly.length; i += 1) tally(liveOnly[i], true, !settled);
+    }
+    const cells = overview.rows.map((row, i) => overview.cols.map((col, j) => {
+      const n = srcCount[i][j];
+      if (!n) return { pl: null, p: 0, n: 0, open: false, badge: '' };
+      return { pl: row.result + col.result, p: row.chance * col.chance, n, open: true, badge: '' };
     }));
-    const rankScores = settled ? board : source;
-    const rankSquares = overview.rows.map((row) => overview.cols.map((col) => {
-      const hit = rankScores.filter((score) => bandHas(row, score.marginHome) && bandHas(col, score.total));
-      const chance = settled
-        ? (hit.length ? 1 : 0)
-        : row.chance * col.chance;
-      return { pl: hit.length ? row.result + col.result : null, p: chance, score: hit[0] || null };
+    const rankSquares = overview.rows.map((row, i) => overview.cols.map((col, j) => {
+      const first = rankFirst[i][j];
+      const chance = settled ? (first ? 1 : 0) : row.chance * col.chance;
+      return { pl: first ? row.result + col.result : null, p: chance, score: first };
     }));
     const picked = squarePick(rankSquares);
     const best = picked.best;
     const worst = picked.worst;
     markSquare(cells, picked);
-    const weight = source.reduce((n, score) => n + score.pl * score.p, 0);
-    const pos = source.filter((score) => score.pl > 0).reduce((n, score) => n + score.p, 0);
     const peak = Math.max(...cells.flat().map((cell) => Math.abs(cell.pl || 0)), 0);
     return {
       names, fav, line, rows: overview.rows.map((row) => ({ label: marginLabel(row, names), band: row })),
       cols: overview.cols.map((col) => ({ label: totalLabel(col), band: col })),
       cells,
-      scores: board.map((score) => {
-        const liveHit = liveByKey.get(`${score.away}-${score.home}`);
-        return { ...score, pre: score.p, p: liveHit ? liveHit.p : 0, open: !!liveHit };
-      }),
+      scores: board,
+      maxScoreAbsPl,
       best, worst,
       bestBand: best ? [best] : [],
       worstBand: worst ? [worst] : [],
@@ -1511,8 +1674,7 @@
         : (Number.isFinite(game.espnTotal) ? game.espnTotal : defaultTotal(game.sport)));
     if (game.sport === 'NFL' && fav.line) return nflHeat(game, books, names, fav, line, live);
     const hints = { fav, line };
-    const board = chanceModel(game, books, names, null, false, hints).map((s) => ({ ...s, pl: books.reduce((n, b) => n + settle(b, s, game.sport), 0) }));
-    const scored = chanceModel(game, books, names, live, true, hints).map((s) => ({ ...s, pl: books.reduce((n, b) => n + settle(b, s, game.sport), 0) }));
+    const { board, liveOnly, maxScoreAbsPl, liveCount } = scoreMatrix(game, books, live, hints);
     const rows = soccer
       ? [
         { id: 'home', label: `${pretty(names.home)} win`, test: (s) => s.home > s.away },
@@ -1547,27 +1709,65 @@
         { id: 'mid', label: `${lowCut + 1}–${Math.floor(line)}`, test: (s) => s.total > lowCut && s.total <= line },
         { id: 'high', label: `${Math.ceil(line) === line ? line + 1 : Math.ceil(line)} or more`, test: (s) => s.total > line },
       ];
-    const cellPl = (rowsHit) => {
-      if (!rowsHit.length) return null;
-      const weight = rowsHit.reduce((n, s) => n + s.p, 0);
-      if (weight) return rowsHit.reduce((n, s) => n + s.pl * s.p, 0) / weight;
-      return rowsHit.reduce((n, s) => n + s.pl, 0) / rowsHit.length;
-    };
-    const onGrid = (score) => rows.some((row) => row.test(score)) && cols.some((col) => col.test(score));
-    const pool = (scored.length ? scored : board).filter(onGrid);
     const settled = !!(live && live.state === 'post');
-    const cells = rows.map((row) => cols.map((col) => {
-      const hitLive = scored.filter((s) => row.test(s) && col.test(s));
-      const hitAll = board.filter((s) => row.test(s) && col.test(s));
-      const p = hitLive.reduce((n, s) => n + s.p, 0);
-      const pl = hitLive.length ? cellPl(hitLive) : null;
-      return { pl, p, n: hitAll.length, open: hitLive.length > 0, badge: '' };
+    const useLiveRank = !settled && liveCount > 0;
+    const nRows = rows.length;
+    const nCols = cols.length;
+    const rowChance = new Array(nRows).fill(0);
+    const colChance = new Array(nCols).fill(0);
+    const acc = Array.from({ length: nRows }, () => Array.from({ length: nCols }, () => ({
+      lSumPlP: 0, lSumP: 0, lSumPl: 0, lN: 0, firstL: null,
+      bSumPlP: 0, bSumP: 0, bSumPl: 0, bN: 0, firstB: null,
+    })));
+    const findIdx = (list, s) => {
+      for (let i = 0; i < list.length; i += 1) if (list[i].test(s)) return i;
+      return -1;
+    };
+    let weight = 0;
+    let pos = 0;
+    const visit = (s, inBoard) => {
+      const ri = findIdx(rows, s);
+      const cj = findIdx(cols, s);
+      if (s.open) {
+        weight += s.pl * s.p;
+        if (s.pl > 0) pos += s.p;
+        if (ri >= 0) rowChance[ri] += s.p;
+        if (cj >= 0) colChance[cj] += s.p;
+      }
+      if (ri < 0 || cj < 0) return;
+      const cell = acc[ri][cj];
+      if (inBoard) {
+        cell.bN += 1;
+        cell.bSumP += s.pre;
+        cell.bSumPlP += s.pl * s.pre;
+        cell.bSumPl += s.pl;
+        if (!cell.firstB) cell.firstB = s;
+      }
+      if (s.open) {
+        cell.lN += 1;
+        cell.lSumP += s.p;
+        cell.lSumPlP += s.pl * s.p;
+        cell.lSumPl += s.pl;
+        if (!cell.firstL) cell.firstL = s;
+      }
+    };
+    for (let i = 0; i < board.length; i += 1) visit(board[i], true);
+    for (let i = 0; i < liveOnly.length; i += 1) visit(liveOnly[i], false);
+
+    const cells = acc.map((lineAcc) => lineAcc.map((c) => {
+      if (!c.lN) return { pl: null, p: 0, n: c.bN, open: false, badge: '' };
+      const pl = c.lSumP ? c.lSumPlP / c.lSumP : c.lSumPl / c.lN;
+      return { pl, p: c.lSumP, n: c.bN, open: true, badge: '' };
     }));
-    const rankScores = settled ? board : (scored.length ? scored : board);
-    const rankSquares = rows.map((row) => cols.map((col) => {
-      const hit = rankScores.filter((score) => row.test(score) && col.test(score));
-      const chance = settled ? (hit.length ? 1 : 0) : hit.reduce((n, score) => n + (score.p || 0), 0);
-      return { pl: hit.length ? cellPl(hit) : null, p: chance, score: hit[0] || null };
+    const rankSquares = acc.map((lineAcc) => lineAcc.map((c) => {
+      const n = useLiveRank ? c.lN : c.bN;
+      if (!n) return { pl: null, p: 0, score: null };
+      const sumP = useLiveRank ? c.lSumP : c.bSumP;
+      const sumPlP = useLiveRank ? c.lSumPlP : c.bSumPlP;
+      const sumPl = useLiveRank ? c.lSumPl : c.bSumPl;
+      const pl = sumP ? sumPlP / sumP : sumPl / n;
+      const chance = settled ? 1 : sumP;
+      return { pl, p: chance, score: useLiveRank ? c.firstL : c.firstB };
     }));
     const picked = squarePick(rankSquares);
     const best = picked.best;
@@ -1575,16 +1775,10 @@
     markSquare(cells, picked);
     const bestBand = best ? [best] : [];
     const worstBand = worst ? [worst] : [];
-    const weight = scored.reduce((n, s) => n + s.pl * s.p, 0);
-    const pos = scored.filter((s) => s.pl > 0).reduce((n, s) => n + s.p, 0);
-    const rowChance = rows.map((row) => scored.filter(row.test).reduce((n, s) => n + s.p, 0));
-    const colChance = cols.map((col) => scored.filter(col.test).reduce((n, s) => n + s.p, 0));
     const peak = Math.max(...cells.flat().map((c) => Math.abs(c.pl || 0)), 0);
     return {
-      names, fav, line, spreadBook, totalBook, rows, cols, cells, scores: board.map((s) => {
-        const liveHit = scored.find((row) => row.away === s.away && row.home === s.home);
-        return { ...s, pre: s.p, p: liveHit ? liveHit.p : 0, open: !!liveHit };
-      }), best, worst, bestBand, worstBand,
+      names, fav, line, spreadBook, totalBook, rows, cols, cells, scores: board, maxScoreAbsPl,
+      best, worst, bestBand, worstBand,
       weighted: weight, pos, rowChance, colChance, peak,
       dollars: books.reduce((n, b) => n + b.dollars, 0),
       trades: books.reduce((n, b) => n + b.trades, 0),
@@ -1688,6 +1882,7 @@
 
   function peakSquare(map) {
     if (!map || map.error) return 0;
+    if (Number.isFinite(map.maxScoreAbsPl)) return Math.max(map.peak || 0, map.maxScoreAbsPl);
     const board = Array.isArray(map.scores)
       ? map.scores.reduce((n, score) => Math.max(n, Math.abs(score.pl || 0)), 0)
       : 0;
@@ -2475,12 +2670,58 @@
 
   function boardRank(map) {
     if (!map || map.error || !map.fav || !Array.isArray(map.scores)) return null;
-    const scores = map.scores.map((score) => ({ ...score, p: Number.isFinite(score.pre) ? score.pre : score.p, open: true }));
-    const rank = sideRank({ key: map.key }, { ...map, scores });
-    if (!rank) return null;
+    if (map._boardRank !== undefined) return map._boardRank;
     const favHome = map.fav.side === 'home';
-    const margin = (score) => (favHome ? score.marginHome : -score.marginHome);
-    return { ...rank, fav: bucketPl(scores, (score) => margin(score) > 0) };
+    const scores = map.scores;
+    const tests = (map.rows || []).map(rowTest);
+    const nRows = tests.length;
+    const bSumP = new Float64Array(nRows);
+    const bSumPlP = new Float64Array(nRows);
+    const bSumPl = new Float64Array(nRows);
+    const bN = new Int32Array(nRows);
+    const bLo = new Float64Array(nRows).fill(Infinity);
+    const bHi = new Float64Array(nRows).fill(-Infinity);
+    let dogP = 0, dogPlP = 0, dogPl = 0, dogN = 0;
+    let favP = 0, favPlP = 0, favPl = 0, favN = 0;
+    for (let i = 0; i < scores.length; i += 1) {
+      const s = scores[i];
+      const p = Number.isFinite(s.pre) ? s.pre : (s.p || 0);
+      const m = favHome ? s.marginHome : -s.marginHome;
+      if (m < 0) { dogN += 1; dogP += p; dogPlP += s.pl * p; dogPl += s.pl; }
+      else if (m > 0) { favN += 1; favP += p; favPlP += s.pl * p; favPl += s.pl; }
+      for (let r = 0; r < nRows; r += 1) {
+        const t = tests[r];
+        if (!t || !t(s)) continue;
+        bN[r] += 1;
+        bSumP[r] += p;
+        bSumPlP[r] += s.pl * p;
+        bSumPl[r] += s.pl;
+        if (m < bLo[r]) bLo[r] = m;
+        if (m > bHi[r]) bHi[r] = m;
+      }
+    }
+    const avg = (sumPlP, sumP, sumPl, n) => (n ? (sumP ? sumPlP / sumP : sumPl / n) : null);
+    const dogWin = avg(dogPlP, dogP, dogPl, dogN);
+    const favWin = avg(favPlP, favP, favPl, favN);
+    const bands = [];
+    for (let r = 0; r < nRows; r += 1) {
+      if (!bN[r]) continue;
+      bands.push({ pl: avg(bSumPlP[r], bSumP[r], bSumPl[r], bN[r]), lo: bLo[r], hi: bHi[r] });
+    }
+    const dogBand = bands.find((band) => band.hi < 0) || bands.find((band) => band.hi <= 0 && band.lo < 0);
+    const dog = dogBand && dogBand.pl != null ? dogBand.pl : dogWin;
+    const favBands = bands.filter((band) => band.lo >= 1).sort((a, b) => a.lo - b.lo || a.hi - b.hi);
+    const out = favBands.length < 2
+      ? { gap: null, dog, close: null, beyond: null, fav: favWin }
+      : {
+        gap: favBands[0].pl == null || favBands[favBands.length - 1].pl == null ? null : favBands[0].pl - favBands[favBands.length - 1].pl,
+        dog,
+        close: favBands[0].pl,
+        beyond: favBands[favBands.length - 1].pl,
+        fav: favWin,
+      };
+    map._boardRank = out;
+    return out;
   }
 
   function countValue(side, mode) {
@@ -2538,7 +2779,8 @@
   function ratingBooks(game) {
     const row = cacheRow(game);
     if (row && Array.isArray(row.pregameBooks) && row.pregameBooks.length) {
-      return hydrateBooks(game, row.pregameBooks);
+      if (!row._preBooks) row._preBooks = hydrateBooks(game, row.pregameBooks);
+      return row._preBooks;
     }
     if (!gameStarted(game)) return heat.gameBooks.get(game.key) || [];
     const live = cacheLive(game) || heat.scores.get(game.key) || ((heat.maps.get(game.key) || {}).live) || null;
@@ -2553,6 +2795,14 @@
       heat.pregameAt = stamp;
     }
     if (heat.pregameMaps.has(game.key)) return heat.pregameMaps.get(game.key);
+    const row = cacheRow(game);
+    if (!gameStarted(game) && (!row || !Array.isArray(row.pregameBooks) || !row.pregameBooks.length)) {
+      const existing = heat.maps.get(game.key);
+      if (existing && !existing.error && (!existing.live || (existing.live.state === 'pre' && !(existing.live.away > 0) && !(existing.live.home > 0)))) {
+        heat.pregameMaps.set(game.key, existing);
+        return existing;
+      }
+    }
     const books = ratingBooks(game);
     if (!books.length) {
       heat.pregameMaps.set(game.key, null);
@@ -2711,17 +2961,33 @@
     const map = pregameMap(game);
     const fav = map && map.fav;
     if (!fav || !fav.name || !fav.dog || !Array.isArray(map.scores)) return null;
+    if (map._mlEdge !== undefined) return map._mlEdge;
     const line = Number.isFinite(fav.line) ? Math.abs(fav.line) : null;
-    if (!Number.isFinite(line) || line > 3) return null;
+    if (!Number.isFinite(line) || line > 3) {
+      map._mlEdge = null;
+      return null;
+    }
     const favHome = fav.side === 'home';
-    const margin = (score) => (favHome ? score.marginHome : -score.marginHome);
-    const scores = map.scores.map((score) => ({ ...score, p: Number.isFinite(score.pre) ? score.pre : score.p, open: true }));
-    const favPl = bucketPl(scores, (score) => margin(score) > 0);
-    const dogPl = bucketPl(scores, (score) => margin(score) < 0);
-    if (!Number.isFinite(favPl) || !Number.isFinite(dogPl)) return null;
+    const scores = map.scores;
+    let fP = 0, fPlP = 0, fPl = 0, fN = 0;
+    let dP = 0, dPlP = 0, dPl = 0, dN = 0;
+    for (let i = 0; i < scores.length; i += 1) {
+      const s = scores[i];
+      const p = Number.isFinite(s.pre) ? s.pre : (s.p || 0);
+      const m = favHome ? s.marginHome : -s.marginHome;
+      if (m > 0) { fN += 1; fP += p; fPlP += s.pl * p; fPl += s.pl; }
+      else if (m < 0) { dN += 1; dP += p; dPlP += s.pl * p; dPl += s.pl; }
+    }
+    const favPl = fN ? (fP ? fPlP / fP : fPl / fN) : null;
+    const dogPl = dN ? (dP ? dPlP / dP : dPl / dN) : null;
+    if (!Number.isFinite(favPl) || !Number.isFinite(dogPl)) {
+      map._mlEdge = null;
+      return null;
+    }
     const gap = favPl - dogPl;
-    if (gap < 375000) return null;
-    return { side: 'FAV', name: fav.name, gap };
+    const out = gap < 375000 ? null : { side: 'FAV', name: fav.name, gap };
+    map._mlEdge = out;
+    return out;
   }
 
   function ratingPairs(side) {
@@ -3230,6 +3496,55 @@
     }
   }
 
+  const cardCache = new Map();
+  let cardTpl = null;
+
+  function patchGrid(games, emptyHtml) {
+    if (!games.length) {
+      if (emptyHtml === lastGridHtml) return;
+      lastGridHtml = emptyHtml;
+      cardCache.clear();
+      grid.innerHTML = emptyHtml;
+      return;
+    }
+    const entries = games.map((game) => ({ key: game.key, html: cardHtml(game) }));
+    const full = entries.map((e) => e.html).join('');
+    if (full === lastGridHtml) return;
+    lastGridHtml = full;
+    if (typeof document.createElement !== 'function' || !grid.children || typeof grid.insertBefore !== 'function') {
+      grid.innerHTML = full;
+      return;
+    }
+    if (!cardTpl) cardTpl = document.createElement('div');
+    const keep = new Set(entries.map((e) => e.key));
+    for (const [key, cached] of cardCache) {
+      if (keep.has(key)) continue;
+      if (cached.el && cached.el.parentNode === grid) grid.removeChild(cached.el);
+      cardCache.delete(key);
+    }
+    if (grid.children.length === 1 && !grid.children[0].dataset.key) grid.innerHTML = '';
+    let cursor = grid.firstChild;
+    for (const entry of entries) {
+      let cached = cardCache.get(entry.key);
+      if (!cached || cached.html !== entry.html) {
+        cardTpl.innerHTML = entry.html;
+        const nextEl = cardTpl.firstElementChild;
+        if (!nextEl) continue;
+        if (cached && cached.el && cached.el.parentNode === grid) {
+          grid.replaceChild(nextEl, cached.el);
+          if (cursor === cached.el) cursor = nextEl;
+        }
+        cached = { html: entry.html, el: nextEl };
+        cardCache.set(entry.key, cached);
+      }
+      if (cursor !== cached.el) {
+        grid.insertBefore(cached.el, cursor || null);
+      } else {
+        cursor = cursor.nextSibling;
+      }
+    }
+  }
+
   function render(force) {
     if (!grid) return;
     if (!force && !heatVisible()) {
@@ -3251,12 +3566,8 @@
     renderDiamond();
     renderHeatSports();
     const games = tileGames();
-    const html = games.length
-      ? games.map(cardHtml).join('')
-      : `<div class="empty">${heat.heatSport === 'all' ? 'No heat maps for today’s slate yet.' : `No ${esc(heat.heatSport)} heat maps right now.`}</div>`;
-    if (html === lastGridHtml) return;
-    lastGridHtml = html;
-    grid.innerHTML = html;
+    const emptyHtml = `<div class="empty">${heat.heatSport === 'all' ? 'No heat maps for today’s slate yet.' : `No ${esc(heat.heatSport)} heat maps right now.`}</div>`;
+    patchGrid(games, emptyHtml);
   }
 
   async function refreshDigest() {
@@ -3317,6 +3628,13 @@
       && String(a.detail || '') === String(b.detail || '');
   }
 
+  function needsMap(game) {
+    if (futureSlate(game) || !collegeGameOk(game)) return false;
+    const day = gameDay(game);
+    if (day && day < slateDate(Date.now() - 24 * 3600000) && gameFinal(game)) return false;
+    return true;
+  }
+
   async function paintFromCache() {
     const snap = await loadBookCache();
     const liveSnap = await loadLiveCache();
@@ -3327,7 +3645,7 @@
         heat.liveAt = liveAt;
         for (const game of heat.games) {
           const books = heat.gameBooks.get(game.key);
-          if (!books || !books.length) continue;
+          if (!books || !books.length || !needsMap(game)) continue;
           const live = rememberLive(game, cacheLive(game));
           const prev = heat.maps.get(game.key);
           if (prev && !prev.error && sameLiveStamp(prev.live, live)) continue;
@@ -3359,6 +3677,7 @@
         continue;
       }
       heat.gameBooks.set(game.key, books);
+      if (!needsMap(game)) continue;
       try {
         const live = rememberLive(game, cacheLive(game));
         heat.maps.set(game.key, buildMap(game, books, live));
@@ -3383,7 +3702,7 @@
       refreshScores().catch(() => {});
     }
     let warmed = 0;
-    for (const game of heat.games) {
+    for (const game of visibleGames()) {
       pregameMap(game);
       warmed += 1;
       if (warmed % 5 === 0) await idle();
@@ -3467,6 +3786,7 @@
     for (const game of order) {
       const books = heat.gameBooks.get(game.key);
       if (!books || !books.length) continue;
+      if (!needsMap(game)) continue;
       try {
         const live = await espnLive(game) || rememberLive(game, cacheLive(game));
         const prev = heat.maps.get(game.key);
