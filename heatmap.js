@@ -890,11 +890,12 @@
   }
 
   function sportRange(sport) {
-    if (sport === 'NBA' || sport === 'WNBA' || sport === 'NCAAB') return { maxScore: 160, maxMargin: 40, maxTotal: 290 };
+    if (sport === 'NCAAB') return { maxScore: 160, maxMargin: 65, maxTotal: 290 };
+    if (sport === 'NBA' || sport === 'WNBA') return { maxScore: 160, maxMargin: 50, maxTotal: 290 };
     if (sport === 'NHL') return { maxScore: 12, maxMargin: 8, maxTotal: 16 };
     if (sport === 'MLB') return { maxScore: 20, maxMargin: 14, maxTotal: 28 };
     if (sport === 'SOCCER' || sport === 'MLS') return { maxScore: 8, maxMargin: 7, maxTotal: 10 };
-    return { maxScore: 70, maxMargin: 45, maxTotal: 100 };
+    return { maxScore: 70, maxMargin: 55, maxTotal: 100 };
   }
 
   function tiesAllowed(sport) {
@@ -1035,10 +1036,45 @@
       const z = pHome + pAway || 1;
       const homeSpreads = books.filter((b) => b.kind === 'spread' && b.side === 'home');
       const awaySpreads = books.filter((b) => b.kind === 'spread' && b.side === 'away');
-      const cover = (rows, strike, fallback) => {
-        const hit = rows.find((b) => Math.abs(b.strike - strike) < 0.01);
-        const price = hit ? quotedYes(hit) : null;
-        return price == null ? fallback : price;
+      const sideMarginDist = (rows, totalProb, maxMargin) => {
+        const anchors = new Map();
+        const weights = new Map();
+        for (const book of rows) {
+          if (!Number.isFinite(book.strike) || book.strike < 0.5 || book.strike >= maxMargin) continue;
+          const price = quotedYes(book);
+          if (price == null) continue;
+          const weight = Number(book.dollars) || 0;
+          if (anchors.has(book.strike) && weight < (weights.get(book.strike) || 0)) continue;
+          anchors.set(book.strike, price);
+          weights.set(book.strike, weight);
+        }
+        const points = [{ strike: 0.5, prob: totalProb }];
+        let prev = totalProb;
+        for (const strike of [...anchors.keys()].sort((a, b) => a - b)) {
+          const prob = Math.min(prev, anchors.get(strike));
+          points.push({ strike, prob });
+          prev = prob;
+        }
+        const survive = (k) => {
+          if (k >= maxMargin + 0.5) return 0;
+          if (k <= 0.5) return totalProb;
+          const exact = points.find((pt) => Math.abs(pt.strike - k) < 0.001);
+          if (exact) return exact.prob;
+          let lo = points[0];
+          let hi = null;
+          for (const pt of points) {
+            if (pt.strike < k) lo = pt;
+            else if (pt.strike > k) { hi = pt; break; }
+          }
+          if (!hi) return lo.prob * Math.pow(0.55, k - lo.strike);
+          const t = (k - lo.strike) / (hi.strike - lo.strike);
+          return lo.prob * (1 - t) + hi.prob * t;
+        };
+        const out = {};
+        for (let m = 1; m <= maxMargin; m += 1) {
+          out[m] = Math.max(0, survive(m - 0.5) - survive(m + 0.5));
+        }
+        return out;
       };
       let homeLeft = pHome / z;
       let awayLeft = pAway / z;
@@ -1049,15 +1085,11 @@
       } else {
         marginP[0] = 0;
       }
+      const homeDist = sideMarginDist(homeSpreads, Math.max(0, homeLeft), range.maxMargin);
+      const awayDist = sideMarginDist(awaySpreads, Math.max(0, awayLeft), range.maxMargin);
       for (let m = 1; m <= range.maxMargin; m += 1) {
-        const nextHome = m === range.maxMargin ? 0 : cover(homeSpreads, m + 0.5, homeLeft * 0.55);
-        const nextAway = m === range.maxMargin ? 0 : cover(awaySpreads, m + 0.5, awayLeft * 0.55);
-        const ph = Math.max(0, Math.min(homeLeft, homeLeft - nextHome));
-        const pa = Math.max(0, Math.min(awayLeft, awayLeft - nextAway));
-        marginP[m] = ph;
-        marginP[-m] = pa;
-        homeLeft = Math.max(0, homeLeft - ph);
-        awayLeft = Math.max(0, awayLeft - pa);
+        marginP[m] = homeDist[m] || 0;
+        marginP[-m] = awayDist[m] || 0;
       }
     }
     const mSum = margins.reduce((n, m) => n + (marginP[m] || 0), 0) || 1;
@@ -1394,6 +1426,7 @@
       peak,
       spreadText: fav.line ? `${pretty(fav.name)} −${fav.line}` : '',
       marketText: fav.line ? `${pretty(fav.name)} −${fav.line}` : marketText(game, books, names),
+      lineSig: lineSignature(game),
       dollars: books.reduce((n, b) => n + b.dollars, 0),
       trades: books.reduce((n, b) => n + b.trades, 0),
       venues: [...new Set(books.map((b) => b.source))],
@@ -1401,17 +1434,53 @@
     };
   }
 
+  function referenceSpreadBooks(game, books, live) {
+    if (!live || (live.state !== 'in' && live.state !== 'post')) return books;
+    const row = cacheRow(game);
+    if (row && Array.isArray(row.pregameBooks) && row.pregameBooks.length) {
+      if (!row._preBooks) row._preBooks = hydrateBooks(game, row.pregameBooks);
+      return row._preBooks;
+    }
+    return books;
+  }
+
+  function lineSignature(game) {
+    const spread = spreadLabel(game);
+    const total = game && !game.liveLine && Number.isFinite(game.mainTotal) ? game.mainTotal : '';
+    return `${spread}|${total}`;
+  }
+
   function buildMap(game, books, live) {
     const names = shownNames(game, live) || halves(game.matchup);
     const soccer = game.sport === 'SOCCER' || game.sport === 'MLS';
     const spreadFav = soccer ? null : spreadFavorite(game, names);
-    let fav = spreadFav || favoriteOf(books, names);
+    const spreadRefBooks = soccer ? books : referenceSpreadBooks(game, books, live);
+    const mlRefBooks = spreadRefBooks.some((b) => b.kind === 'ml' && quotedYes(b) != null) ? spreadRefBooks : books;
+    let fav = spreadFav || favoriteOf(mlRefBooks, names);
     const listedMain = game.sport === 'NFL' && !game.liveLine && Number.isFinite(game.mainTotal)
       ? books.find((b) => b.kind === 'total' && Math.abs(b.strike - game.mainTotal) < 0.01)
       : null;
     const totalBook = game.sport === 'NFL' || game.sport === 'NCAAF' ? (listedMain || referenceTotalBook(books)) : mainTotalBook(books);
-    const spreadBook = mainLine(books, 'spread');
-    if (!fav.line && spreadBook && Number.isFinite(spreadBook.strike)) fav = { ...fav, line: Math.abs(spreadBook.strike) };
+    const spreadBook = mainLine(spreadRefBooks, 'spread') || (spreadRefBooks !== books ? mainLine(books, 'spread') : null);
+    if (!fav.line && spreadBook && Number.isFinite(spreadBook.strike) && Math.abs(spreadBook.strike) > 0) {
+      const last = Number(spreadBook.last);
+      const contested = Number.isFinite(last) && last > 0.02 && last < 0.98;
+      if (contested && (spreadBook.side === 'home' || spreadBook.side === 'away')) {
+        fav = {
+          side: spreadBook.side,
+          name: spreadBook.side === 'home' ? names.home : names.away,
+          dog: spreadBook.side === 'home' ? names.away : names.home,
+          line: Math.abs(spreadBook.strike),
+        };
+      } else if (spreadBook.side === fav.side) {
+        fav = { ...fav, line: Math.abs(spreadBook.strike) };
+      } else {
+        const sameSide = mainLine(spreadRefBooks.filter((b) => b.side === fav.side), 'spread');
+        if (sameSide && Number.isFinite(sameSide.strike) && Math.abs(sameSide.strike) > 0) {
+          fav = { ...fav, line: Math.abs(sameSide.strike) };
+        }
+      }
+    }
     const line = totalBook ? totalBook.strike : (Number.isFinite(game.mainTotal) && !game.liveLine ? game.mainTotal : (soccer ? 2.5 : game.sport === 'NHL' ? 5.5 : 44.5));
     if (game.sport === 'NFL' && fav.line) return nflHeat(game, books, names, fav, line, live);
     const board = chanceModel(game, books, names, null, false).map((s) => ({ ...s, pl: books.reduce((n, b) => n + settle(b, s, game.sport), 0) }));
@@ -1423,7 +1492,7 @@
         { id: 'away', label: `${pretty(names.away)} win`, test: (s) => s.away > s.home },
       ]
       : (() => {
-        const points = spreadFav && spreadFav.line ? spreadFav.line : (game.sport === 'NHL' ? 1.5 : 1.5);
+        const points = fav && Number.isFinite(fav.line) && fav.line > 0 ? fav.line : 1.5;
         const cut = Math.max(1, Math.floor(points));
         const margin = (s) => (fav.side === 'home' ? s.marginHome : -s.marginHome);
         const close = cut === 1 ? `${pretty(fav.name)} win by 1` : `${pretty(fav.name)} win by 1-${cut}`;
@@ -1492,7 +1561,10 @@
       dollars: books.reduce((n, b) => n + b.dollars, 0),
       trades: books.reduce((n, b) => n + b.trades, 0),
       venues: [...new Set(books.map((b) => b.source))],
-      marketText: marketText(game, books, names),
+      marketText: (!soccer && !moneylineSport(game.sport) && fav && fav.line)
+        ? `${pretty(fav.name)} −${fav.line}`
+        : marketText(game, spreadRefBooks, names),
+      lineSig: lineSignature(game),
       live,
     };
   }
@@ -3165,6 +3237,20 @@
     return getJson(`${FEED}/digest?t=${Date.now()}`);
   }
 
+  function rebuildChangedLines() {
+    for (const game of heat.games) {
+      const books = heat.gameBooks.get(game.key);
+      if (!books || !books.length) continue;
+      const prev = heat.maps.get(game.key);
+      if (!prev || prev.error) continue;
+      if (prev.lineSig === lineSignature(game)) continue;
+      try {
+        heat.maps.set(game.key, buildMap(game, books, prev.live));
+        heat.pregameMaps.delete(game.key);
+      } catch { /* keep the last good map */ }
+    }
+  }
+
   async function refreshSlate() {
     const data = await digestPayload();
     const digest = groupDigest(data.alerts);
@@ -3182,6 +3268,7 @@
     heat.games = games.sort((a, b) => (a.startMs || 0) - (b.startMs || 0));
     heat.slateAt = Date.now();
     heat.slateNote = `${us.length} US games from 4casters · ${kalshiUs.length} US games from Kalshi · soccer squares $100K+`;
+    rebuildChangedLines();
   }
 
   function sameLiveStamp(a, b) {
@@ -3363,6 +3450,7 @@
       mergeGame(heat.games, game);
     }
     heat.games.sort((a, b) => (a.startMs || 0) - (b.startMs || 0));
+    rebuildChangedLines();
   }
 
   async function boot() {
