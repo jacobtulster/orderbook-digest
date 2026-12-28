@@ -1320,12 +1320,83 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
   margin: 0 0 10px;
 }
 
+.heat-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.heat-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 0 1 180px;
+  min-width: 140px;
+}
+
+.heat-search input {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 4px 26px 4px 11px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  outline: none;
+}
+
+.heat-search input:focus {
+  border-color: rgba(238, 243, 251, 0.35);
+}
+
+.heat-search-clear {
+  position: absolute;
+  right: 5px;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--card-2);
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.heat-search-clear:hover {
+  color: var(--text);
+}
+
 .heat-sports {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 6px;
-  margin-left: auto;
+}
+
+.heat-search-empty {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 640px) {
+  .heat-tools {
+    margin-left: 0;
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .heat-search {
+    flex: 1 1 160px;
+  }
 }
 
 .heat-grid {

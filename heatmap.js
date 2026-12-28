@@ -47,6 +47,7 @@
     liveCache: null,
     sort: 'close',
     heatSport: 'all',
+    query: '',
     diamondSport: 'all',
     diamondPick: '',
     ratings: new Map(),
@@ -68,6 +69,8 @@
   const grid = document.getElementById('heatGrid');
   const note = document.getElementById('heatNote');
   const sortBar = document.getElementById('heatSort');
+  const searchInput = document.getElementById('heatSearch');
+  const searchClear = document.getElementById('heatSearchClear');
   const diamond = document.getElementById('heatDiamond');
   let scrollHoldUntil = 0;
   let renderTimer = 0;
@@ -2340,11 +2343,26 @@
     return `<ol class="heat-tape">${rows.slice(0, 6).map((row) => `<li><b>${cash(row.dollars)}</b> ${esc(row.label)} <span>${esc(row.source)}</span></li>`).join('')}</ol>`;
   }
 
+  function gameSearchText(game) {
+    const map = heat.maps.get(game.key);
+    const live = gameLive(game);
+    return [
+      game.matchup,
+      matchupTitle(game),
+      map && map.names && map.names.away,
+      map && map.names && map.names.home,
+      live && live.awayAbbr,
+      live && live.homeAbbr,
+      game.sport,
+    ].filter(Boolean).join(' ').toLowerCase();
+  }
+
   function cardHtml(game) {
     const map = heat.maps.get(game.key);
     const sport = String(game.sport || 'SPORT').replace(/[^A-Z0-9]/gi, '');
-    if (!map) return `<article class="heat-card" data-sport="${esc(sport)}"><div class="heat-top"><div><span class="sport">${esc(game.sport)}</span>${startHtml(game)}<h2>${esc(matchupTitle(game))}</h2><p class="heat-muted">${heat.bookCache && heat.bookCache.building ? 'Counting bets…' : 'Waiting for counted bets…'}</p></div></div></article>`;
-    if (map.error) return `<article class="heat-card" data-sport="${esc(sport)}"><div class="heat-top"><div><span class="sport">${esc(game.sport)}</span>${startHtml(game)}<h2>${esc(matchupTitle(game))}</h2><p class="heat-muted">${esc(map.error)}</p></div></div></article>`;
+    const search = esc(gameSearchText(game));
+    if (!map) return `<article class="heat-card" data-key="${esc(game.key)}" data-sport="${esc(sport)}" data-search="${search}"><div class="heat-top"><div><span class="sport">${esc(game.sport)}</span>${startHtml(game)}<h2>${esc(matchupTitle(game))}</h2><p class="heat-muted">${heat.bookCache && heat.bookCache.building ? 'Counting bets…' : 'Waiting for counted bets…'}</p></div></div></article>`;
+    if (map.error) return `<article class="heat-card" data-key="${esc(game.key)}" data-sport="${esc(sport)}" data-search="${search}"><div class="heat-top"><div><span class="sport">${esc(game.sport)}</span>${startHtml(game)}<h2>${esc(matchupTitle(game))}</h2><p class="heat-muted">${esc(map.error)}</p></div></div></article>`;
     const maxAbs = Math.max(...map.cells.flat().map((c) => Math.abs(c.pl || 0)), 1);
     const head = map.cols.map((c, i) => `<div class="heat-h">${esc(c.label)}<span>${pct(map.colChance[i])}</span></div>`).join('');
     const body = map.rows.map((row, i) => `<div class="heat-r">${esc(row.label)}<span>${pct(map.rowChance[i])}</span></div>${map.cells[i].map((cell) => {
@@ -2360,7 +2378,7 @@
     ].filter(Boolean).join(' · ');
     const bestText = map.best ? bucketLabel(map, map.best) : '—';
     const worstText = map.worst ? bucketLabel(map, map.worst) : '—';
-    return `<article class="heat-card${map.live && map.live.half ? ' half' : ''}${map.live && map.live.state === 'in' ? ' live' : ''}" data-key="${esc(game.key)}" data-sport="${esc(sport)}">
+    return `<article class="heat-card${map.live && map.live.half ? ' half' : ''}${map.live && map.live.state === 'in' ? ' live' : ''}" data-key="${esc(game.key)}" data-sport="${esc(sport)}" data-search="${search}">
       <div class="heat-top">
         <div>
           <span class="sport">${esc(game.sport)}</span>
@@ -3498,21 +3516,62 @@
 
   const cardCache = new Map();
   let cardTpl = null;
+  let searchEmptyEl = null;
+
+  function applySearchFilter() {
+    const raw = String(heat.query || '').trim();
+    const q = raw.toLowerCase();
+    if (searchClear) searchClear.hidden = !raw;
+    if (!grid || !grid.children) return;
+    let shown = 0;
+    let total = 0;
+    for (let i = 0; i < grid.children.length; i += 1) {
+      const el = grid.children[i];
+      if (!el || el === searchEmptyEl) continue;
+      if (!el.dataset || !el.dataset.search) continue;
+      total += 1;
+      const show = !q || el.dataset.search.includes(q);
+      if (el.hidden !== !show) el.hidden = !show;
+      if (show) shown += 1;
+    }
+    if (q && shown === 0 && total > 0 && typeof document.createElement === 'function') {
+      if (!searchEmptyEl) {
+        searchEmptyEl = document.createElement('div');
+        searchEmptyEl.className = 'empty heat-search-empty';
+      }
+      searchEmptyEl.textContent = `No heat maps matching “${raw}”.`;
+      searchEmptyEl.hidden = false;
+      if (searchEmptyEl.parentNode !== grid && typeof grid.appendChild === 'function') {
+        grid.appendChild(searchEmptyEl);
+      }
+    } else if (searchEmptyEl) {
+      searchEmptyEl.hidden = true;
+    }
+  }
 
   function patchGrid(games, emptyHtml) {
     if (!games.length) {
-      if (emptyHtml === lastGridHtml) return;
+      if (emptyHtml === lastGridHtml) {
+        applySearchFilter();
+        return;
+      }
       lastGridHtml = emptyHtml;
       cardCache.clear();
+      searchEmptyEl = null;
       grid.innerHTML = emptyHtml;
+      applySearchFilter();
       return;
     }
     const entries = games.map((game) => ({ key: game.key, html: cardHtml(game) }));
     const full = entries.map((e) => e.html).join('');
-    if (full === lastGridHtml) return;
+    if (full === lastGridHtml) {
+      applySearchFilter();
+      return;
+    }
     lastGridHtml = full;
     if (typeof document.createElement !== 'function' || !grid.children || typeof grid.insertBefore !== 'function') {
       grid.innerHTML = full;
+      applySearchFilter();
       return;
     }
     if (!cardTpl) cardTpl = document.createElement('div');
@@ -3522,8 +3581,11 @@
       if (cached.el && cached.el.parentNode === grid) grid.removeChild(cached.el);
       cardCache.delete(key);
     }
-    if (grid.children.length === 1 && !grid.children[0].dataset.key) grid.innerHTML = '';
+    if (grid.children.length === 1 && !grid.children[0].dataset.key && grid.children[0] !== searchEmptyEl) {
+      grid.innerHTML = '';
+    }
     let cursor = grid.firstChild;
+    while (cursor && cursor === searchEmptyEl) cursor = cursor.nextSibling;
     for (const entry of entries) {
       let cached = cardCache.get(entry.key);
       if (!cached || cached.html !== entry.html) {
@@ -3538,11 +3600,13 @@
         cardCache.set(entry.key, cached);
       }
       if (cursor !== cached.el) {
-        grid.insertBefore(cached.el, cursor || null);
+        grid.insertBefore(cached.el, cursor || searchEmptyEl || null);
       } else {
         cursor = cursor.nextSibling;
+        while (cursor && cursor === searchEmptyEl) cursor = cursor.nextSibling;
       }
     }
+    applySearchFilter();
   }
 
   function render(force) {
@@ -3858,6 +3922,31 @@
       heat.sort = btn.dataset.sort;
       for (const chip of sortBar.querySelectorAll('[data-sort]')) chip.classList.toggle('on', chip === btn);
       render(true);
+    });
+  }
+
+  if (searchInput) {
+    searchInput.addEventListener('input', () => {
+      heat.query = searchInput.value;
+      applySearchFilter();
+    });
+    searchInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && heat.query) {
+        searchInput.value = '';
+        heat.query = '';
+        applySearchFilter();
+      }
+    });
+  }
+
+  if (searchClear) {
+    searchClear.addEventListener('click', () => {
+      heat.query = '';
+      if (searchInput) {
+        searchInput.value = '';
+        searchInput.focus({ preventScroll: true });
+      }
+      applySearchFilter();
     });
   }
 

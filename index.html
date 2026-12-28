@@ -11,7 +11,7 @@
   <link rel="preload" href="https://orderbook-pings.fly.dev/digest" as="fetch" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
   <meta http-equiv="Cache-Control" content="no-cache">
-  <link rel="stylesheet" href="styles.css?v=72">
+  <link rel="stylesheet" href="styles.css?v=73">
 </head>
 <body>
   <div class="page">
@@ -84,6 +84,13 @@
         <button type="button" class="chip" data-sort="volume">Highest Volume</button>
         <button type="button" class="chip" data-sort="dog">Best Underdog Heat Maps</button>
         <button type="button" class="chip" data-sort="fav">Best Favorite Heat Maps</button>
+        <div class="heat-tools">
+          <div class="heat-search">
+            <input id="heatSearch" type="text" placeholder="Search team…" autocomplete="off" spellcheck="false" aria-label="Search heat maps">
+            <button type="button" id="heatSearchClear" class="heat-search-clear" aria-label="Clear search" hidden>×</button>
+          </div>
+          <div class="heat-sports" role="group" aria-label="Heat map sports"></div>
+        </div>
       </div>
       <div id="heatGrid" class="heat-grid"></div>
     </section>
@@ -108,7 +115,7 @@
   <script src="lines.js?v=6"></script>
   <script src="tv.js?v=3"></script>
   <script src="roi.js?v=10"></script>
-  <script src="heatmap.js?v=114"></script>
+  <script src="heatmap.js?v=115"></script>
   <script src="app.js?v=28"></script>
 </body>
 </html>
