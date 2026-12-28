@@ -2872,7 +2872,14 @@
       const steepShare = Math.min(1, (close - beyond) / peak / 0.18);
       return { dogScore: Math.min(1, 0.4 * liftShare + 0.6 * steepShare), favScore: 0 };
     }
-    return { dogScore: 0, favScore: (fav - dog) / span };
+    const close = rank.close;
+    const beyond = rank.beyond;
+    const steep = Number.isFinite(close) && Number.isFinite(beyond) && beyond > close && close > dog;
+    if (!steep) return { dogScore: 0, favScore: Math.min(0.5, (fav - dog) / span) };
+    const peak = Math.max(Math.abs(beyond), Math.abs(close), Math.abs(dog), 1);
+    const coverShare = Math.min(1, (beyond - close) / peak / 0.35);
+    const dogShare = Math.min(1, (close - dog) / peak / 0.5);
+    return { dogScore: 0, favScore: Math.min(1, 0.6 * coverShare + 0.4 * dogShare) };
   }
 
   function pregameHeatRank(game) {
@@ -2898,19 +2905,43 @@
     return top.badge === "BOOK'S BEST" && top.pl >= 1000 && nearZeroOrNeg && bot.pl < mid.pl && bot.pl <= -1000;
   }
 
+  function cleanDogLeftColumn(map) {
+    const cells = map && map.cells;
+    if (!cells || cells.length < 3) return false;
+    const top = cells[0] && cells[0][0];
+    const mid = cells[1] && cells[1][0];
+    const bot = cells[cells.length - 1] && cells[cells.length - 1][0];
+    if (!top || !mid || !bot || top.pl == null || mid.pl == null || bot.pl == null) return false;
+    const nearZeroOrPos = mid.pl > 0 || (mid.pl > -1000 && mid.pl >= top.pl * 0.15);
+    return bot.pl >= 1000 && bot.pl > mid.pl && mid.pl > top.pl && nearZeroOrPos && top.pl <= -1000;
+  }
+
   function capFlatTen(score, map, side, sport) {
     if (score == null) return score;
     const gap = leftColumnGap(map, side);
-    if (side === 'FAV' && gap != null && gap <= 0) return Math.min(score, 5);
-    const cleanFav = side === 'FAV' && cleanFavLeftColumn(map);
-    if (score !== 10) return cleanFav && score < 8 ? 8 : score;
+    const cells = map && map.cells;
+    const top = cells && cells[0] && cells[0][0];
     const nhl = sportKey(sport) === 'NHL';
     const ten = nhl ? 80000 : 200000;
     const eight = nhl ? 40000 : 100000;
-    if (gap != null && gap >= ten) return 10;
-    if (gap != null && gap >= eight) return 8;
-    if (cleanFav) return 8;
-    return 6;
+
+    if (side === 'FAV') {
+      if (gap != null && gap <= 0) return Math.min(score, 5);
+      if (top && top.pl != null && top.pl <= 0) return Math.min(score, 5);
+      const cleanFav = cleanFavLeftColumn(map);
+      if (gap != null && gap >= ten) return score;
+      if (gap != null && gap >= eight) return Math.min(score, 8);
+      if (cleanFav) return Math.min(Math.max(score, 8), 8);
+      return Math.min(score, 6);
+    }
+    if (side === 'DOG') {
+      if (gap != null && gap <= 0) return Math.min(score, 5);
+      if (gap != null && gap >= ten) return score;
+      if (gap != null && gap >= eight) return Math.min(score, 8);
+      if (cleanDogLeftColumn(map)) return Math.min(score, 8);
+      return Math.min(score, 6);
+    }
+    return score;
   }
 
   function rateGames(games) {
@@ -3151,6 +3182,11 @@
         const sa = ra && ra.heatSide === want && ra.heatScore != null ? ra.heatScore : -1;
         const sb = rb && rb.heatSide === want && rb.heatScore != null ? rb.heatScore : -1;
         if (sb !== sa) return sb - sa;
+        const ga = leftColumnGap(pregameMap(a), want);
+        const gb = leftColumnGap(pregameMap(b), want);
+        const gapA = Number.isFinite(ga) ? ga : Number.NEGATIVE_INFINITY;
+        const gapB = Number.isFinite(gb) ? gb : Number.NEGATIVE_INFINITY;
+        if (gapB !== gapA) return gapB - gapA;
         const left = pregameHeatRank(a);
         const right = pregameHeatRank(b);
         const leftRaw = left && Number.isFinite(left[rawKey]) ? left[rawKey] : -1;
