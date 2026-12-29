@@ -3136,9 +3136,14 @@
     return !!(day && day > slateDate(Date.now()));
   }
 
+  function hasTakePing(game) {
+    return !!(game && Array.isArray(game.alerts) && game.alerts.some((alert) => alert && alert.take));
+  }
+
   function soccerQualifies(game) {
     const map = heat.maps.get(game.key);
     if (!map || map.error) return false;
+    if (hasTakePing(game)) return true;
     const row = cacheRow(game);
     if (row && Array.isArray(row.pregameBooks) && row.pregameBooks.length) {
       const pre = pregameMap(game);
