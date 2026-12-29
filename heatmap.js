@@ -3041,6 +3041,7 @@
 
   function ratingPairs(side) {
     const rows = [];
+    const now = Date.now();
     for (const game of visibleGames()) {
       if (staleFinal(game)) continue;
       if (heat.diamondSport !== 'all' && sportKey(game.sport) !== heat.diamondSport) continue;
@@ -3049,6 +3050,12 @@
       const fav = map && map.fav;
       if (!fav || !fav.name || !fav.dog) continue;
       const market = pickMarket(game);
+      const live = gameLive(game);
+      const final = gameFinal(game) ? 1 : 0;
+      const clock = live && live.state === 'in'
+        ? now
+        : (live && Number.isFinite(live.startMs) ? live.startMs : gameClock(game));
+      const dist = Math.abs(clock - now);
       if (rating && rating.countSide === side && rating.heatSide === side && rating.countScore != null && rating.heatScore != null && rating.countScore >= 7 && rating.heatScore >= 7) {
         rows.push({
           name: `${sideNick(side === 'DOG' ? fav.dog : fav.name, game.sport)} ${market}`,
@@ -3056,6 +3063,9 @@
           countScore: rating.countScore,
           heatScore: rating.heatScore,
           rank: Math.min(rating.countScore, rating.heatScore) * 20 + rating.countScore + rating.heatScore,
+          final,
+          clock,
+          dist,
         });
       }
       const edge = mlEdge(game);
@@ -3069,9 +3079,12 @@
         countScore: rating.countScore,
         heatScore: rating.heatScore,
         rank: 200 + rating.countScore + (rating.heatScore || 0) + edge.gap / 100000,
+        final,
+        clock,
+        dist,
       });
     }
-    return rows.sort((a, b) => b.rank - a.rank || a.name.localeCompare(b.name));
+    return rows.sort((a, b) => a.final - b.final || a.dist - b.dist || a.clock - b.clock || b.rank - a.rank || a.name.localeCompare(b.name));
   }
 
   function ratingListHtml(side) {
