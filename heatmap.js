@@ -3172,13 +3172,13 @@
         const sa = ra && ra.heatSide === want && ra.heatScore != null ? ra.heatScore : -1;
         const sb = rb && rb.heatSide === want && rb.heatScore != null ? rb.heatScore : -1;
         if (sb !== sa) return sb - sa;
+        const vol = ((heat.maps.get(b.key) || {}).dollars || 0) - ((heat.maps.get(a.key) || {}).dollars || 0);
+        if (vol) return vol;
         const left = pregameHeatRank(a);
         const right = pregameHeatRank(b);
         const leftRaw = left && Number.isFinite(left[rawKey]) ? left[rawKey] : -1;
         const rightRaw = right && Number.isFinite(right[rawKey]) ? right[rawKey] : -1;
         if (rightRaw !== leftRaw) return rightRaw - leftRaw;
-        const vol = ((heat.maps.get(b.key) || {}).dollars || 0) - ((heat.maps.get(a.key) || {}).dollars || 0);
-        if (vol) return vol;
         return Math.abs(gameClock(a) - now) - Math.abs(gameClock(b) - now);
       });
     }
