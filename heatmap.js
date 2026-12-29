@@ -1310,7 +1310,7 @@
   function squarePick(squares) {
     const spots = [];
     squares.forEach((line, i) => line.forEach((square, j) => {
-      if (!square || square.pl == null || !(square.p > 0) || !square.score) return;
+      if (!square || !Number.isFinite(square.pl) || !square.score) return;
       spots.push({ i, j, square });
     }));
     if (!spots.length) return { best: null, worst: null, bestAt: null, worstAt: null };
