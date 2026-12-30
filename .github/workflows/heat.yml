@@ -35,6 +35,9 @@ jobs:
             heat-state-
 
       - name: Count and publish Kalshi and Polymarket house books
+        env:
+          HEAT_API_URL: ${{ secrets.HEAT_API_URL }}
+          HEAT_WRITE_TOKEN: ${{ secrets.HEAT_WRITE_TOKEN }}
         run: |
           set -euo pipefail
           git config user.name "orderbook-heat-bot"
@@ -67,6 +70,10 @@ jobs:
 
           run_and_push() {
             python scripts/heat_cache.py
+            if [[ -n "${HEAT_API_URL:-}" ]]; then
+              echo "Uploaded to R2 Worker; skipping git commit."
+              return 0
+            fi
             try_commit_push
           }
 
@@ -75,7 +82,7 @@ jobs:
           elapsed=$(( $(date +%s) - t0 ))
           echo "Pass 1 finished in ${elapsed}s"
 
-          if [[ "${GITHUB_EVENT_NAME}" == "schedule" || "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]] && (( elapsed < 120 )); then
+          if [[ -z "${HEAT_API_URL:-}" ]] && [[ "${GITHUB_EVENT_NAME}" == "schedule" || "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]] && (( elapsed < 120 )); then
             wait=$(( 135 - elapsed ))
             if (( wait < 30 )); then
               wait=30

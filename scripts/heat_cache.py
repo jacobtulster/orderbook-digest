@@ -1,21 +1,29 @@
 """Count Kalshi and Polymarket house books once, then serve a compact cache."""
 from __future__ import annotations
 
+import gc
+import gzip
 import json
 import os
 import re
+import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-OUT = os.path.join(ROOT, "heat", "books.json")
-STATE = os.path.join(ROOT, "heat", "state.json")
-LIVE = os.path.join(ROOT, "heat", "live.json")
+HEAT_DATA_DIR = os.environ.get("HEAT_DATA_DIR", "").strip()
+_BASE_DIR = HEAT_DATA_DIR if HEAT_DATA_DIR else os.path.join(ROOT, "heat")
+OUT = os.path.join(_BASE_DIR, "books.json")
+STATE = os.path.join(_BASE_DIR, "state.json")
+LIVE = os.path.join(_BASE_DIR, "live.json")
+HEAT_API_URL = os.environ.get("HEAT_API_URL", "").strip().rstrip("/")
+HEAT_WRITE_TOKEN = os.environ.get("HEAT_WRITE_TOKEN", "").strip()
+HEAT_NOTIFY_URL = os.environ.get("HEAT_NOTIFY_URL", "").strip()
 KALSHI = "https://api.elections.kalshi.com/trade-api/v2"
 GAMMA = "https://gamma-api.polymarket.com"
 POLY = "https://data-api.polymarket.com/v2"
@@ -70,6 +78,64 @@ BOARDS = {
 STATE_RANK = {"pre": 0, "in": 1, "post": 2}
 
 _lock = threading.Lock()
+_publish_lock = threading.Lock()
+_kalshi_rl_lock = threading.Lock()
+_kalshi_next_at = 0.0
+_kalshi_gap = 0.24
+_kalshi_last_429_log = 0.0
+
+
+def _parse_float_hdr(headers, name):
+    if not headers:
+        return None
+    val = headers.get(name)
+    if val is None:
+        return None
+    try:
+        return float(val)
+    except Exception:
+        return None
+
+
+def _kalshi_pace():
+    global _kalshi_next_at
+    with _kalshi_rl_lock:
+        now = time.monotonic()
+        wait = max(0.0, _kalshi_next_at - now)
+        _kalshi_next_at = max(now, _kalshi_next_at) + _kalshi_gap
+    if wait > 0:
+        time.sleep(wait)
+
+
+def _kalshi_note_headers(headers):
+    global _kalshi_next_at
+    rem = _parse_float_hdr(headers, "x-ratelimit-remaining")
+    if rem is not None and rem < 120:
+        reset = _parse_float_hdr(headers, "x-ratelimit-reset")
+        reset_s = min(5.0, max(0.25, reset if reset is not None else 0.6))
+        with _kalshi_rl_lock:
+            _kalshi_next_at = max(_kalshi_next_at, time.monotonic() + reset_s)
+
+
+def _kalshi_note_ok():
+    global _kalshi_gap
+    with _kalshi_rl_lock:
+        _kalshi_gap = max(0.22, _kalshi_gap - 0.0005)
+
+
+def _kalshi_note_429(wait):
+    global _kalshi_next_at, _kalshi_gap, _kalshi_last_429_log
+    now = time.monotonic()
+    should_log = False
+    with _kalshi_rl_lock:
+        _kalshi_next_at = max(_kalshi_next_at, now + wait)
+        _kalshi_gap = min(0.50, _kalshi_gap + 0.04)
+        gap_now = _kalshi_gap
+        if now - _kalshi_last_429_log >= 15.0:
+            _kalshi_last_429_log = now
+            should_log = True
+    if should_log:
+        print(f"[heat] kalshi 429 (wait={wait:.1f}s, gap={gap_now:.2f}s)", flush=True)
 _state = {"updatedAt": None, "building": True, "primed": False, "ready": 0, "total": 0, "games": []}
 _books = {}
 _game_books = {}
@@ -77,10 +143,99 @@ _kalshi_open = {}
 _game_lines = {}
 _poly_events = {}
 _poly_slugs = {}
-_soccer_scan = {"day": "", "at": 0.0, "hot": []}
+_archived_horizons = {}
+_last_state_upload = 0.0
+_soccer_scan = {"day": "", "at": 0.0, "hot": [], "cursor": 0}
 _soccer_all_series = set()
 _started = False
 _ready_once = False
+
+ARCHIVE_HORIZONS = (
+    ("T-24h", 1440, 1080),
+    ("T-6h", 360, 240),
+    ("T-2h", 120, 75),
+    ("T-1h", 60, 30),
+    ("T-15m", 15, 2),
+    ("T-0", 2, -15),
+)
+
+
+def r2_enabled():
+    return bool(HEAT_API_URL and HEAT_WRITE_TOKEN)
+
+
+def r2_put(key, raw_bytes, compress=True, extra_headers=None, content_type="application/json; charset=utf-8"):
+    if not r2_enabled():
+        return False
+    body = gzip.compress(raw_bytes, compresslevel=6) if compress else raw_bytes
+    url = f"{HEAT_API_URL}/upload/{urllib.parse.quote(key, safe='/')}"
+    headers = {
+        "Authorization": f"Bearer {HEAT_WRITE_TOKEN}",
+        "Content-Type": content_type,
+        "User-Agent": "orderbook-heat-cache",
+    }
+    if compress:
+        headers["Content-Encoding"] = "gzip"
+    if extra_headers:
+        for k, v in extra_headers.items():
+            if v is not None:
+                headers[str(k)] = str(v)
+    for attempt in range(2):
+        try:
+            req = urllib.request.Request(url, data=body, headers=headers, method="PUT")
+            with urllib.request.urlopen(req, timeout=20) as res:
+                res.read()
+                return 200 <= res.status < 300
+        except Exception as err:
+            if attempt == 1:
+                print(f"[heat] r2_put {key} failed: {err}", flush=True)
+                return False
+            time.sleep(1.0)
+    return False
+
+
+def r2_get(key):
+    if not r2_enabled():
+        return None
+    url = f"{HEAT_API_URL}/{key.lstrip('/')}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {HEAT_WRITE_TOKEN}",
+            "User-Agent": "orderbook-heat-cache",
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=25) as res:
+            if res.status == 200:
+                return res.read()
+    except urllib.error.HTTPError as err:
+        if err.code != 404:
+            print(f"[heat] r2_get {key} failed: HTTP {err.code}", flush=True)
+    except Exception as err:
+        print(f"[heat] r2_get {key} failed: {err}", flush=True)
+    return None
+
+
+def notify_local(kind, meta=None):
+    if not HEAT_NOTIFY_URL:
+        return
+    try:
+        payload = {"kind": kind}
+        if isinstance(meta, dict):
+            payload.update(meta)
+        data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        req = urllib.request.Request(
+            HEAT_NOTIFY_URL,
+            data=data,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=2) as res:
+            res.read()
+    except Exception:
+        pass
 
 
 def snapshot():
@@ -93,17 +248,35 @@ def snapshot_bytes():
 
 
 def get(url, tries=6):
+    is_kalshi = str(url).startswith(KALSHI)
     req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "orderbook-heat-cache"})
     last = None
     for attempt in range(tries):
+        if is_kalshi:
+            _kalshi_pace()
         try:
             with urllib.request.urlopen(req, timeout=40) as res:
-                return json.loads(res.read().decode())
+                data = json.loads(res.read().decode())
+                if is_kalshi:
+                    _kalshi_note_headers(res.headers)
+                    _kalshi_note_ok()
+                return data
         except urllib.error.HTTPError as err:
             last = err
             if err.code in (400, 403, 404) or attempt == tries - 1:
                 raise
-            wait = 2.5 * (attempt + 1) if err.code == 429 else 1.4 * (attempt + 1)
+            if err.code == 429:
+                wait = _parse_float_hdr(err.headers, "x-ratelimit-reset")
+                if wait is None:
+                    wait = _parse_float_hdr(err.headers, "Retry-After")
+                if wait is not None:
+                    wait = min(8.0, max(0.5, wait))
+                else:
+                    wait = min(6.0, 1.5 * (attempt + 1))
+                if is_kalshi:
+                    _kalshi_note_429(wait)
+            else:
+                wait = 1.4 * (attempt + 1)
             time.sleep(wait)
         except Exception as err:
             last = err
@@ -1463,21 +1636,28 @@ def discover_soccer(previous_keys=None):
         scan_day = _soccer_scan.get("day") or ""
         scan_at = float(_soccer_scan.get("at") or 0.0)
         cached_hot = list(_soccer_scan.get("hot") or [])
+        cursor = int(_soccer_scan.get("cursor") or 0)
     need_full = (scan_day != today) or (time.time() - scan_at >= 3600) or not cached_hot
+    us_series = {row[1] for row in US}
+    prev_series = {
+        k.split("-")[0]
+        for k in prev_keys
+        if k and k.split("-")[0].endswith("GAME") and k.split("-")[0] not in us_series
+    }
+    minor = []
+    minor_slice = []
     if need_full:
-        series_list = all_soccer_series()
+        all_list = all_soccer_series()
+        minor = [s for s in all_list if s not in CORE_SOCCER]
+        if cursor >= len(minor):
+            cursor = 0
+        minor_slice = minor[cursor:cursor + 20]
+        base_hot = set(cached_hot) if scan_day == today else set()
+        series_list = sorted(CORE_SOCCER | base_hot | prev_series | set(minor_slice))
     else:
-        us_series = {row[1] for row in US}
-        prev_series = {
-            k.split("-")[0]
-            for k in prev_keys
-            if k and k.split("-")[0].endswith("GAME") and k.split("-")[0] not in us_series
-        }
         series_list = sorted(set(cached_hot) | prev_series)
 
     def scan_series(series):
-        if need_full:
-            time.sleep(0.06)
         q = urllib.parse.urlencode({"series_ticker": series, "limit": 50, "with_nested_markets": "true"})
         try:
             data = get(f"{KALSHI}/events?{q}", tries=4)
@@ -1496,19 +1676,27 @@ def discover_soccer(previous_keys=None):
 
     new_hot = set()
     collected = []
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=2) as pool:
         for series, is_hot, board in pool.map(scan_series, series_list):
             if is_hot:
                 new_hot.add(series)
             collected.extend(board)
 
     with _lock:
+        existing_hot = set(_soccer_scan.get("hot") or []) if scan_day == today else set()
+        merged_hot = sorted(existing_hot | new_hot)
         if need_full:
-            _soccer_scan["day"] = today
-            _soccer_scan["at"] = time.time()
-            _soccer_scan["hot"] = sorted(new_hot)
+            next_cursor = cursor + len(minor_slice)
+            if not minor or next_cursor >= len(minor):
+                _soccer_scan["cursor"] = 0
+                _soccer_scan["day"] = today
+                _soccer_scan["at"] = time.time()
+            else:
+                _soccer_scan["cursor"] = next_cursor
+                _soccer_scan["day"] = today
+            _soccer_scan["hot"] = merged_hot
         elif new_hot:
-            _soccer_scan["hot"] = sorted(set(_soccer_scan.get("hot") or []) | new_hot)
+            _soccer_scan["hot"] = merged_hot
 
     games = []
     seen = set()
@@ -1599,12 +1787,27 @@ def restore_book(raw):
 
 def restore_state():
     global _ready_once
-    if not os.path.exists(STATE):
-        return
-    try:
-        with open(STATE, encoding="utf-8") as fh:
-            saved = json.load(fh)
-    except Exception:
+    saved = None
+    if os.path.exists(STATE):
+        try:
+            with open(STATE, encoding="utf-8") as fh:
+                saved = json.load(fh)
+        except Exception:
+            saved = None
+    elif r2_enabled():
+        raw_gz = r2_get("state/heat_state.json.gz")
+        if raw_gz:
+            try:
+                raw_json = gzip.decompress(raw_gz)
+                saved = json.loads(raw_json.decode("utf-8"))
+                os.makedirs(os.path.dirname(STATE), exist_ok=True)
+                with open(STATE, "wb") as fh:
+                    fh.write(raw_json)
+                print(f"[heat] restored state from R2 ({len(raw_json)//1024}KB)", flush=True)
+            except Exception as err:
+                print(f"[heat] failed to restore R2 state: {err}", flush=True)
+                saved = None
+    if not isinstance(saved, dict):
         return
     for key, raw in (saved.get("books") or {}).items():
         if key and raw:
@@ -1623,15 +1826,22 @@ def restore_state():
         if gkey and isinstance(ldata, dict):
             _game_lines[gkey] = ldata
     _poly_slugs.update(saved.get("polySlugs") or {})
+    raw_arch = saved.get("archivedHorizons")
+    if isinstance(raw_arch, dict):
+        for gkey, items in raw_arch.items():
+            if gkey and isinstance(items, list):
+                _archived_horizons[gkey] = {str(x) for x in items if x}
     saved_scan = saved.get("soccerScan")
     if isinstance(saved_scan, dict):
         _soccer_scan["day"] = str(saved_scan.get("day") or "")
         _soccer_scan["at"] = float(saved_scan.get("at") or 0.0)
         _soccer_scan["hot"] = [str(s) for s in (saved_scan.get("hot") or []) if s]
+        _soccer_scan["cursor"] = int(saved_scan.get("cursor") or 0)
     _ready_once = bool(saved.get("primed"))
 
 
-def save_state():
+def save_state(force_upload=False):
+    global _last_state_upload
     with _lock:
         payload = {
             "primed": _ready_once,
@@ -1650,13 +1860,91 @@ def save_state():
             "kalshiOpen": dict(_kalshi_open),
             "gameLines": dict(_game_lines),
             "polySlugs": dict(_poly_slugs),
+            "archivedHorizons": {k: sorted(v) for k, v in _archived_horizons.items()},
             "soccerScan": dict(_soccer_scan),
         }
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     tmp = STATE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh)
+    with open(tmp, "wb") as fh:
+        fh.write(raw)
     os.replace(tmp, STATE)
+    if r2_enabled() and (force_upload or (time.time() - _last_state_upload >= 600)):
+        if r2_put("state/heat_state.json.gz", raw, compress=True, content_type="application/gzip"):
+            _last_state_upload = time.time()
+            print(f"[heat] uploaded state/heat_state.json.gz ({len(raw)//1024}KB raw)", flush=True)
+
+
+def archive_horizons(games):
+    if not r2_enabled() or not games:
+        return 0
+    now_dt = datetime.now(timezone.utc)
+    now_ms = int(now_dt.timestamp() * 1000)
+    now_iso = now_dt.isoformat()
+    uploaded = 0
+    max_per_cycle = 40
+    for row in games:
+        if uploaded >= max_per_cycle:
+            break
+        key = row.get("key")
+        if not key:
+            continue
+        books = row.get("books") or []
+        if not books:
+            continue
+        start_ms = row.get("startMs")
+        live = row.get("live") or {}
+        lstate = str(live.get("state") or "")
+        to_capture = []
+        with _lock:
+            done_set = set(_archived_horizons.get(key) or ())
+        if lstate == "post" and "post" not in done_set:
+            to_capture.append("post")
+        elif start_ms:
+            try:
+                mins_to_start = (float(start_ms) - now_ms) / 60000.0
+            except Exception:
+                mins_to_start = None
+            if mins_to_start is not None:
+                for label, hi_min, lo_min in ARCHIVE_HORIZONS:
+                    if label in done_set:
+                        continue
+                    if lo_min <= mins_to_start <= hi_min:
+                        to_capture.append(label)
+        if not to_capture:
+            continue
+        if start_ms:
+            try:
+                et_date = (datetime.fromtimestamp(float(start_ms) / 1000.0, tz=timezone.utc) - timedelta(hours=5)).strftime("%Y-%m-%d")
+            except Exception:
+                et_date = (now_dt - timedelta(hours=5)).strftime("%Y-%m-%d")
+        else:
+            et_date = (now_dt - timedelta(hours=5)).strftime("%Y-%m-%d")
+        safe_key = re.sub(r"[^A-Za-z0-9_-]+", "_", str(key))
+        for label in to_capture:
+            if uploaded >= max_per_cycle:
+                break
+            snap = {
+                "key": key,
+                "sport": row.get("sport"),
+                "matchup": row.get("matchup"),
+                "startMs": start_ms,
+                "horizon": label,
+                "capturedAt": now_iso,
+                "live": live or None,
+                "kalshiLines": row.get("kalshiLines"),
+                "books": books,
+                "pregameBooks": row.get("pregameBooks") or [],
+            }
+            raw = json.dumps(snap, separators=(",", ":")).encode("utf-8")
+            obj_key = f"archive/{et_date}/{safe_key}_{label}.json.gz"
+            if r2_put(obj_key, raw, compress=True, extra_headers={"X-Updated-At": now_iso}):
+                with _lock:
+                    _archived_horizons.setdefault(key, set()).add(label)
+                uploaded += 1
+    if uploaded:
+        print(f"[heat] archived {uploaded} horizon snapshots to R2", flush=True)
+    return uploaded
 
 
 def refresh_known(game):
@@ -1678,7 +1966,7 @@ def refresh_known(game):
     return books
 
 
-def publish(games, building):
+def publish(games, building, upload_books=True):
     payload = {
         "updatedAt": datetime.now(timezone.utc).isoformat(),
         "building": building,
@@ -1687,14 +1975,25 @@ def publish(games, building):
         "total": _state.get("total") or len(games),
         "games": games,
     }
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    tmp = OUT + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh, separators=(",", ":"))
-    os.replace(tmp, OUT)
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    with _publish_lock:
+        os.makedirs(os.path.dirname(OUT), exist_ok=True)
+        tmp = OUT + ".tmp"
+        with open(tmp, "wb") as fh:
+            fh.write(raw)
+        os.replace(tmp, OUT)
     with _lock:
         _state.clear()
         _state.update(payload)
+    if upload_books and not building and r2_enabled():
+        if r2_put(
+            "live/books.json.gz",
+            raw,
+            compress=True,
+            extra_headers={"X-Updated-At": payload["updatedAt"], "X-Games-Count": str(len(games))},
+        ):
+            notify_local("heat", {"updatedAt": payload["updatedAt"], "games": len(games)})
+            print(f"[heat] uploaded live/books.json.gz ({len(games)} games, {len(raw)//1024}KB raw)", flush=True)
 
 
 def write_live(games, boards):
@@ -1708,21 +2007,34 @@ def write_live(games, boards):
         item["updatedAt"] = stamp
         lives[row["key"]] = item
     payload = {"updatedAt": stamp, "games": lives}
-    os.makedirs(os.path.dirname(LIVE), exist_ok=True)
-    tmp = LIVE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh, separators=(",", ":"))
-    os.replace(tmp, LIVE)
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    with _publish_lock:
+        os.makedirs(os.path.dirname(LIVE), exist_ok=True)
+        tmp = LIVE + ".tmp"
+        with open(tmp, "wb") as fh:
+            fh.write(raw)
+        os.replace(tmp, LIVE)
+    if r2_enabled():
+        if r2_put(
+            "live/live.json.gz",
+            raw,
+            compress=True,
+            extra_headers={"X-Updated-At": stamp, "X-Games-Count": str(len(lives))},
+        ):
+            notify_local("live", {"updatedAt": stamp, "games": len(lives)})
     return payload
 
 
 def publish_lives():
     boards = load_scoreboards()
+    with _lock:
+        snapshot_games = [dict(row) for row in (_state.get("games") or [])]
+        building = bool(_state.get("building"))
     games = []
-    for row in list(_state.get("games") or []):
-        games.append(attach_pregame(apply_live(dict(row), boards, row), row))
+    for row in snapshot_games:
+        games.append(attach_pregame(apply_live(row, boards, row), row))
     if games:
-        publish(games, bool(_state.get("building")))
+        publish(games, building, upload_books=False)
         write_live(games, boards)
     return boards
 
@@ -1753,15 +2065,19 @@ def prune_state(games):
         for key in list(_poly_slugs.keys()):
             if key not in keep_games:
                 _poly_slugs.pop(key, None)
+        for key in list(_archived_horizons.keys()):
+            if key not in keep_games:
+                _archived_horizons.pop(key, None)
         for key in list(_books.keys()):
             if key not in keep_books:
                 _books.pop(key, None)
 
 
-def cycle(batch=False):
+def cycle(batch=False, game_workers=4, quiet=False):
     global _ready_once
     boards = load_scoreboards() if batch else publish_lives()
     all_previous = {row["key"]: row for row in (_state.get("games") or [])}
+    t_disc = time.time()
     found = discover(previous_keys=all_previous.keys())
     refreshing = _ready_once and bool(_state.get("games"))
     previous = {key: row for key, row in all_previous.items() if recent_game(row)}
@@ -1778,6 +2094,9 @@ def cycle(batch=False):
             "startMs": row.get("startMs"),
         })
     found = [game for game in found if recent_game(all_previous.get(game["key"]) or game)]
+    print(f"[heat] discovered {len(found)} games in {time.time() - t_disc:.1f}s (refreshing={refreshing})", flush=True)
+    if not refreshing and r2_enabled():
+        save_state(force_upload=True)
     kalshi_live_map = {g["key"]: g.get("kalshiLive") for g in found if g.get("kalshiLive")}
     with _lock:
         _state["total"] = len(found)
@@ -1840,11 +2159,16 @@ def cycle(batch=False):
 
     done = []
     if batch:
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            for row, kept in pool.map(fetch_game, found):
+        with ThreadPoolExecutor(max_workers=game_workers) as pool:
+            futures = [pool.submit(fetch_game, game) for game in found]
+            for fut in as_completed(futures):
+                row, kept = fut.result()
                 done.append(row)
                 tag = "keep" if kept else ("refresh" if refreshing else "count")
-                print(f"heat cache {tag} {len(done)}/{len(found)} {row['matchup']} books {len(row['books'])}", flush=True)
+                if not quiet or len(done) in (1, len(found)) or len(done) % 10 == 0:
+                    print(f"heat cache {tag} {len(done)}/{len(found)} {row['matchup']} books {len(row['books'])}", flush=True)
+                if not refreshing and r2_enabled() and len(done) % 25 == 0:
+                    save_state(force_upload=True)
     else:
         for game in found:
             row, kept = fetch_game(game)
@@ -1870,8 +2194,43 @@ def cycle(batch=False):
     done = [row for row in done if recent_game(row)]
     publish(done, False)
     write_live(done, boards)
+    archive_horizons(done)
     prune_state(done)
-    save_state()
+    save_state(force_upload=not refreshing)
+
+
+def _fly_live_loop():
+    while True:
+        time.sleep(20)
+        try:
+            publish_lives()
+        except Exception as err:
+            print(f"[heat] live loop error: {err}", flush=True)
+
+
+def run_fly():
+    print(f"[heat] starting fly daemon (data={_BASE_DIR}, r2={'on' if r2_enabled() else 'off'}, notify={'on' if HEAT_NOTIFY_URL else 'off'})", flush=True)
+    restore_state()
+    if os.path.exists(OUT):
+        try:
+            with open(OUT, encoding="utf-8") as fh:
+                saved = json.load(fh)
+            with _lock:
+                _state.update(saved)
+        except Exception:
+            pass
+    live_thread = threading.Thread(target=_fly_live_loop, name="heat-live", daemon=True)
+    live_thread.start()
+    while True:
+        t0 = time.time()
+        try:
+            cycle(batch=True, game_workers=2, quiet=True)
+            snap = snapshot()
+            print(f"[heat] cycle finished in {time.time() - t0:.1f}s ({len(snap.get('games') or [])} games)", flush=True)
+        except Exception as err:
+            print(f"[heat] cycle error: {err}", flush=True)
+        gc.collect()
+        time.sleep(45)
 
 
 def loop():
@@ -1884,20 +2243,24 @@ def loop():
 
 
 if __name__ == "__main__":
-    restore_state()
-    if os.path.exists(OUT):
-        try:
-            with open(OUT, encoding="utf-8") as fh:
-                saved = json.load(fh)
-            with _lock:
-                _state.update(saved)
-        except Exception:
-            pass
-    cycle(batch=True)
-    snap = snapshot()
-    if snap.get("building") or not snap.get("games"):
-        raise SystemExit("heat cache did not finish")
-    print(f"wrote {OUT} games {len(snap['games'])}", flush=True)
+    if "--fly" in sys.argv[1:]:
+        run_fly()
+    else:
+        restore_state()
+        if os.path.exists(OUT):
+            try:
+                with open(OUT, encoding="utf-8") as fh:
+                    saved = json.load(fh)
+                with _lock:
+                    _state.update(saved)
+            except Exception:
+                pass
+        cycle(batch=True)
+        save_state(force_upload=True)
+        snap = snapshot()
+        if snap.get("building") or not snap.get("games"):
+            raise SystemExit("heat cache did not finish")
+        print(f"wrote {OUT} games {len(snap['games'])}", flush=True)
 
 
 def start_cache():
