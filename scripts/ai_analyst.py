@@ -9,6 +9,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
 HEAT_API_URL = os.environ.get("HEAT_API_URL", "").strip().rstrip("/")
@@ -18,7 +19,7 @@ GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() o
 FEED_DIGEST = os.environ.get("PING_DIGEST_URL", "https://orderbook-pings.fly.dev/digest").strip()
 UA = "orderbook-ai-analyst/1.0"
 
-BATCH_SIZE = 5
+BATCH_SIZE = 12
 COOLDOWN_SEC = 900  # 15 min per game between event-driven re-runs
 
 SYSTEM_INSTRUCTION = (
@@ -286,37 +287,56 @@ def main():
         return
 
     client = genai.Client(api_key=GEMINI_API_KEY)
+    chunks = [to_run[i:i + BATCH_SIZE] for i in range(0, len(to_run), BATCH_SIZE)]
+    total_batches = len(chunks)
     updated = 0
-    for i in range(0, len(to_run), BATCH_SIZE):
-        chunk = to_run[i:i + BATCH_SIZE]
-        meta_by_key = {g["key"]: (trig, fp) for g, _, trig, fp in chunk}
-        results = call_gemini_batch(client, [(g, pat, trig) for g, pat, trig, _ in chunk])
-        for row in results:
-            k = row.get("key")
-            if not k or k not in meta_by_key:
-                continue
-            trig, fp = meta_by_key[k]
-            merged[k] = {
-                "side": str(row.get("side") or "pass"),
-                "pick": str(row.get("pick") or "Pass"),
-                "confidence": int(max(1, min(10, int(row.get("confidence") or 5)))),
-                "hunter": str(row.get("hunter") or ""),
-                "skeptic": str(row.get("skeptic") or ""),
-                "verdict": str(row.get("verdict") or ""),
-                "trigger": trig,
-                "updatedAt": now_iso,
-                "fp": fp,
-            }
-            updated += 1
-        if i + BATCH_SIZE < len(to_run):
-            time.sleep(1.0)
+    done_batches = 0
 
-    payload = {
-        "updatedAt": now_iso,
-        "model": GEMINI_MODEL,
-        "games": merged,
-    }
-    r2_put("live/ai.json.gz", payload, games_count=len(merged))
+    def run_chunk(chunk):
+        time.sleep(0.5)
+        t0 = time.time()
+        results = call_gemini_batch(client, [(g, pat, trig) for g, pat, trig, _ in chunk])
+        return chunk, results, time.time() - t0
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(run_chunk, chunk) for chunk in chunks]
+        for fut in as_completed(futures):
+            chunk, results, elapsed = fut.result()
+            done_batches += 1
+            meta_by_key = {g["key"]: (trig, fp) for g, _, trig, fp in chunk}
+            added = 0
+            for row in results:
+                k = row.get("key")
+                if not k or k not in meta_by_key:
+                    continue
+                trig, fp = meta_by_key[k]
+                merged[k] = {
+                    "side": str(row.get("side") or "pass"),
+                    "pick": str(row.get("pick") or "Pass"),
+                    "confidence": int(max(1, min(10, int(row.get("confidence") or 5)))),
+                    "hunter": str(row.get("hunter") or ""),
+                    "skeptic": str(row.get("skeptic") or ""),
+                    "verdict": str(row.get("verdict") or ""),
+                    "trigger": trig,
+                    "updatedAt": now_iso,
+                    "fp": fp,
+                }
+                added += 1
+                updated += 1
+            print(f"[ai] batch {done_batches}/{total_batches} -> +{added} games ({elapsed:.1f}s)", flush=True)
+            if updated > 0 and done_batches % 2 == 0:
+                r2_put(
+                    "live/ai.json.gz",
+                    {"updatedAt": now_iso, "model": GEMINI_MODEL, "games": merged},
+                    games_count=len(merged),
+                )
+
+    if updated > 0:
+        r2_put(
+            "live/ai.json.gz",
+            {"updatedAt": now_iso, "model": GEMINI_MODEL, "games": merged},
+            games_count=len(merged),
+        )
     print(f"[ai] updated {updated} games (total cached: {len(merged)})", flush=True)
 
 

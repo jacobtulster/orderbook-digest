@@ -7,7 +7,7 @@ on:
 
 concurrency:
   group: ai-analyst
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   analyze:
