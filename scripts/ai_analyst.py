@@ -40,7 +40,8 @@ SYSTEM_INSTRUCTION = (
     "Pass only when heat maps are balanced with no line edge, pings actively oppose the lean, or large-sample evidence is negative — never Pass solely due to small early handle in NCAAB/soccer. "
     "All analysis is strictly PREGAME ONLY (opening-to-current pregame lines before tipoff). Never reference live scores or in-game live line drops. "
     "Read `pingsSummary` and `lineMoveSummary` verbatim—NEVER swap which team owns the pings. Shorter American odds (+182→+160 or -125→-141) mean positive steam TOWARD that team; longer odds (+153→+174) mean drifting AGAINST. When #1 Pings AND #2 Line Movement both align on Team A while #3 Heat Map favors Team B, #1 + #2 outrank #3: back Team A (6-8/10) and have Skeptic flag the opposing heat-map exposure. "
-    "Follow `heatMapSummary` and `pillarScoreboard` verbatim—NEVER contradict which team the house/heat map wants, and NEVER pick a side that opposes BOTH strong #1 Pings AND #3 Heat Map. When #1 Strong Pings + #3 Strong Heat Map align on Team A while #2 Line Move mildly favors Team B, back Team A at 8/10 (Skeptic flags the mild steam headwind). When #1 Strong Pings + #2 Line Move align on Team A while #3 Heat Map opposes, back Team A at 6-7/10 (Skeptic flags the opposing heat map)."
+    "Follow `heatMapSummary` and `pillarScoreboard` verbatim—NEVER contradict which team the house/heat map wants, and NEVER pick a side that opposes BOTH strong #1 Pings AND #3 Heat Map. When #1 Strong Pings + #3 Strong Heat Map align on Team A while #2 Line Move mildly favors Team B, back Team A at 8/10 (Skeptic flags the mild steam headwind). When #1 Strong Pings + #2 Line Move align on Team A while #3 Heat Map opposes, back Team A at 6-7/10 (Skeptic flags the opposing heat map). "
+    "Your `pick` and `side` MUST match the exact team recommended in your `verdict`—never output one team in `pick` and the opposite team in `verdict`."
 )
 
 RESPONSE_SCHEMA = {
@@ -52,14 +53,14 @@ RESPONSE_SCHEMA = {
                 "type": "object",
                 "properties": {
                     "key": {"type": "string"},
-                    "side": {"type": "string", "enum": ["away", "home", "pass"]},
-                    "pick": {"type": "string"},
-                    "confidence": {"type": "integer", "minimum": 1, "maximum": 10},
                     "hunter": {"type": "string"},
                     "skeptic": {"type": "string"},
                     "verdict": {"type": "string"},
+                    "side": {"type": "string", "enum": ["away", "home", "pass"]},
+                    "pick": {"type": "string"},
+                    "confidence": {"type": "integer", "minimum": 1, "maximum": 10},
                 },
-                "required": ["key", "side", "pick", "confidence", "hunter", "skeptic", "verdict"],
+                "required": ["key", "hunter", "skeptic", "verdict", "side", "pick", "confidence"],
             },
         }
     },
@@ -382,8 +383,8 @@ def build_pillar_scoreboard(game, pat):
             hint = f"#1 Strong Pings + #3 Heat Map aligned on {p1_team} vs mild/opposing #2 steam (7-8/10 target on {p1_team})"
     elif p1_strength == "STRONG" and p1_team and p2_team == p1_team:
         hint = f"#1 Strong Pings + #2 Line Move aligned on {p1_team} vs opposing #3 Heat Map (6-7/10 target on {p1_team})"
-    elif p1_strength == "NONE" and p2_team and p3_team == p2_team:
-        hint = f"#2 Line Move + #3 Heat Map aligned on {p2_team} with 0-0 neutral pings (7-8/10 target on {p2_team})"
+    elif p1_strength in ("NONE", "SPLIT") and p2_team and p3_team == p2_team:
+        hint = f"#2 Line Move + #3 Heat Map aligned on {p2_team} with {'0-0 neutral' if p1_strength == 'NONE' else 'split'} pings (7-8/10 target on {p2_team})"
     elif p1_strength == "SMALL" and p1_team and not p2_team and p3_team and p3_team != p1_team:
         hint = "Small last-hour ping lean vs opposing heat map (5/10 max)"
     else:
@@ -478,6 +479,44 @@ def normalize_pick_side(side, pick, pat):
     if re.search(r"(?:^|\s)[-−]\d", p) and fav_team:
         return "away" if fav_team == away else "home"
     return s if s in ("away", "home") else "pass"
+
+
+def _format_team_pick(team, side, game):
+    kl_sp = ((game or {}).get("kalshiLines") or {}).get("spread") or {}
+    home_now = kl_sp.get("homeNow")
+    if home_now is not None:
+        try:
+            sp_val = float(home_now) if side == "home" else -float(home_now)
+            if abs(sp_val) < 1e-6:
+                return f"{team} 0"
+            return f"{team} {sp_val:+g}"
+        except (TypeError, ValueError):
+            pass
+    return f"{team} ML"
+
+
+def reconcile_pick_with_verdict(norm_side, pick_str, verdict_str, pat, game):
+    v = str(verdict_str or "").strip()
+    if not v:
+        return norm_side, pick_str
+    if re.match(r"^(?:pass|skip|no play)\b", v, re.I):
+        return "pass", "Pass"
+    lead = re.split(
+        r"\b(?:despite|over|against|while|though|although|vs\.?|versus|outweigh|overrid|tempered|counter)",
+        v,
+        maxsplit=1,
+        flags=re.I,
+    )[0]
+    lead_low = re.sub(r"[^a-z0-9+\-−. ]+", " ", lead.lower())
+    away = (pat or {}).get("awayTeam") or halves((game or {}).get("matchup") or "")[0] or ""
+    home = (pat or {}).get("homeTeam") or halves((game or {}).get("matchup") or "")[1] or ""
+    hit_a = _team_in_pick(lead_low, away)
+    hit_h = _team_in_pick(lead_low, home)
+    if hit_a and not hit_h and norm_side != "away":
+        return "away", _format_team_pick(away, "away", game)
+    if hit_h and not hit_a and norm_side != "home":
+        return "home", _format_team_pick(home, "home", game)
+    return norm_side, pick_str
 
 
 def apply_ping_penalty(conf, norm_side, pat):
@@ -836,16 +875,20 @@ def main():
                 prev_entry = prev_games.get(k) or {}
                 prev_pre = prev_entry.get("pregame") if isinstance(prev_entry.get("pregame"), dict) else None
                 pick_str = str(row.get("pick") or "Pass")
+                verdict_str = str(row.get("verdict") or "")
                 norm_side = normalize_pick_side(row.get("side"), pick_str, pat_obj)
+                norm_side, pick_str = reconcile_pick_with_verdict(norm_side, pick_str, verdict_str, pat_obj, g_obj)
                 raw_conf = int(max(1, min(10, int(row.get("confidence") or 5))))
                 final_conf = apply_confidence_guardrails(raw_conf, norm_side, pat_obj, g_obj)
+                if final_conf != raw_conf and verdict_str:
+                    verdict_str = re.sub(r"\(\s*\d{1,2}\s*/\s*10\s*\)", f"({final_conf}/10)", verdict_str)
                 entry = {
                     "side": norm_side,
                     "pick": pick_str,
                     "confidence": final_conf,
                     "hunter": str(row.get("hunter") or ""),
                     "skeptic": str(row.get("skeptic") or ""),
-                    "verdict": str(row.get("verdict") or ""),
+                    "verdict": verdict_str,
                     "trigger": trig,
                     "updatedAt": now_iso,
                     "frozen": False,
