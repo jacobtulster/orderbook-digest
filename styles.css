@@ -1445,6 +1445,59 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
   font-weight: 700;
 }
 
+.heat-lines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 0 6px;
+}
+
+.heat-line-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  font-size: 10px;
+  line-height: 1.25;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.heat-line-pill small {
+  color: var(--muted);
+  font-size: 8.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.heat-line-pill .arrow {
+  color: var(--muted);
+  margin: 0 1px;
+}
+
+.heat-line-pill.moved {
+  border-color: rgba(245, 197, 66, 0.35);
+}
+
+.heat-line-pill.moved .now {
+  color: #f5c542;
+}
+
+.heat-line-pill .hl-delta {
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.heat-line-pill .mv { color: var(--text); }
+.heat-line-pill .mv.lean.fav { color: #1fd1ff; text-shadow: 0 0 6px rgba(31, 209, 255, 0.55); }
+.heat-line-pill .mv.lean.dog { color: #ff9f1c; text-shadow: 0 0 6px rgba(255, 159, 28, 0.55); }
+
 .heat-board {
   display: grid;
   grid-template-columns: minmax(92px, 1.1fr) repeat(3, minmax(0, 1fr));
@@ -1515,43 +1568,11 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
 .heat-counts .lean { margin-top: 2px; white-space: normal; }
 .heat-counts .first-take { margin-top: 2px; white-space: normal; }
 .heat-counts .line-move {
-  margin-top: 6px;
-  padding-top: 6px;
+  margin-top: 5px;
+  padding-top: 5px;
   border-top: 1px solid var(--line);
-  gap: 3px;
 }
 .heat-counts .line-move > div { white-space: normal; }
-.heat-counts .line-move > .lm-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-variant-numeric: tabular-nums;
-}
-.heat-counts .line-move .lm-left {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
-}
-.heat-counts .line-move .lm-left .lm-k {
-  min-width: 42px;
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-}
-.heat-counts .line-move .lm-val {
-  color: var(--text);
-  font-weight: 600;
-}
-.heat-counts .line-move .lm-delta {
-  margin-left: auto;
-  text-align: right;
-  white-space: nowrap;
-}
 
 .heat-tape {
   list-style: none;

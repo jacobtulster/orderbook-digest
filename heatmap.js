@@ -2070,10 +2070,10 @@
         }
         const lean = heatLeanInfo(board, names, favSide);
         const hot = (side) => (lean && side === lean.side ? ` lean ${lean.kind}` : '');
-        const lmRow = (label, valHtml, deltaHtml) =>
-          `<div class="lm-row"><span class="lm-left"><span class="lm-k">${label}</span><span class="lm-val">${valHtml}</span></span><span class="lm-delta">${deltaHtml}</span></div>`;
+        const pill = (kind, valHtml, deltaHtml, moved) =>
+          `<span class="heat-line-pill${moved ? ' moved' : ''}"><small>${kind}</small><span class="hl-val">${valHtml}</span>${deltaHtml ? `<span class="hl-delta">${deltaHtml}</span>` : ''}</span>`;
 
-        let spreadRow = '';
+        let spreadPill = '';
         if (kl.spread && Number.isFinite(kl.spread.homeOpen) && Number.isFinite(kl.spread.homeNow)) {
           const s = kl.spread;
           const homeFav = s.homeNow < 0 || (s.homeNow === 0 && s.homeOpen < 0);
@@ -2084,8 +2084,9 @@
           const toward = d < 0 ? (homeFav ? 'home' : 'away') : (homeFav ? 'away' : 'home');
           const valHtml = d === 0
             ? `${esc(favLbl)} ${lmLine(now)}`
-            : `${esc(favLbl)} ${lmLine(open)} → ${lmLine(now)}`;
-          let deltaHtml = 'no move';
+            : `${esc(favLbl)} ${lmLine(open)}<span class="arrow">→</span><span class="now">${lmLine(now)}</span>`;
+          let deltaHtml = '';
+          let hasMainMove = false;
           if (d < 0) {
             deltaHtml = `<b class="mv${hot(toward)}">−${fmtLineNum(Math.abs(d))} fav</b>`;
           } else if (d > 0) {
@@ -2093,32 +2094,39 @@
           } else if (Number.isFinite(s.mainOpenProb) && Number.isFinite(s.mainNowProb)) {
             const mo = americanIntFromProb(s.mainOpenProb);
             const mn = americanIntFromProb(s.mainNowProb);
-            if (mo !== mn) deltaHtml = `${lmPrice(mo)} → ${lmPrice(mn)}`;
+            if (mo !== mn) {
+              hasMainMove = true;
+              deltaHtml = `${lmPrice(mo)}→${lmPrice(mn)}`;
+            }
           }
-          spreadRow = lmRow('Spread', valHtml, deltaHtml);
+          spreadPill = pill('Spread', valHtml, deltaHtml, d !== 0 || hasMainMove);
         }
 
-        let totalRow = '';
+        let totalPill = '';
         if (kl.total && Number.isFinite(kl.total.openLine) && Number.isFinite(kl.total.nowLine)) {
           const t = kl.total;
           const d = Math.round((t.nowLine - t.openLine) * 10) / 10;
           const valHtml = d === 0
             ? fmtLineNum(t.nowLine)
-            : `${fmtLineNum(t.openLine)} → ${fmtLineNum(t.nowLine)}`;
-          let deltaHtml = 'no move';
+            : `${fmtLineNum(t.openLine)}<span class="arrow">→</span><span class="now">${fmtLineNum(t.nowLine)}</span>`;
+          let deltaHtml = '';
+          let hasMainMove = false;
           if (d > 0) {
-            deltaHtml = `<b class="mv">+${fmtLineNum(d)} over</b>`;
+            deltaHtml = `<b class="mv">+${fmtLineNum(d)}</b>`;
           } else if (d < 0) {
-            deltaHtml = `<b class="mv">−${fmtLineNum(Math.abs(d))} under</b>`;
+            deltaHtml = `<b class="mv">−${fmtLineNum(Math.abs(d))}</b>`;
           } else if (Number.isFinite(t.mainStrike) && Number.isFinite(t.mainOpenProb) && Number.isFinite(t.mainNowProb)) {
             const mo = americanIntFromProb(t.mainOpenProb);
             const mn = americanIntFromProb(t.mainNowProb);
-            if (mo !== mn) deltaHtml = `O${fmtLineNum(t.mainStrike)} ${lmPrice(mo)} → ${lmPrice(mn)}`;
+            if (mo !== mn) {
+              hasMainMove = true;
+              deltaHtml = `O${fmtLineNum(t.mainStrike)} ${lmPrice(mo)}→${lmPrice(mn)}`;
+            }
           }
-          totalRow = lmRow('Total', valHtml, deltaHtml);
+          totalPill = pill('Total', valHtml, deltaHtml, d !== 0 || hasMainMove);
         }
 
-        let mlRow = '';
+        let mlPill = '';
         if (kl.ml) {
           const m = kl.ml;
           const candidates = [];
@@ -2148,24 +2156,26 @@
               pick = candidates.slice().sort((a, b) => Math.abs(b.c) - Math.abs(a.c))[0];
             }
             if (pick.c === 0) {
-              mlRow = lmRow('ML', `${esc(pick.label)} ${lmPrice(pick.n)}`, 'no move');
+              mlPill = pill('ML', `${esc(pick.label)} ${lmPrice(pick.n)}`, '', false);
             } else {
               const cTxt = pick.c > 0 ? `+${pick.c}c` : `${pick.c}c`;
-              mlRow = lmRow('ML', `${esc(pick.label)} ${lmPrice(pick.o)} → ${lmPrice(pick.n)}`, `<b class="mv${hot(pick.side)}">${cTxt} ${esc(pick.label)}</b>`);
+              mlPill = pill(
+                'ML',
+                `${esc(pick.label)} ${lmPrice(pick.o)}<span class="arrow">→</span><span class="now">${lmPrice(pick.n)}</span>`,
+                `<b class="mv${hot(pick.side)}">${cTxt}</b>`,
+                Math.abs(pick.c) >= 5
+              );
             }
           }
         }
 
-        const rows = (isMl || isSoccer)
-          ? [mlRow, totalRow, spreadRow].filter(Boolean)
-          : [spreadRow, totalRow, mlRow].filter(Boolean);
-        if (rows.length) {
-          return `<div class="line-move" title="Source: Kalshi"><span class="lm-h">Open → ${gameStarted(game) ? 'close' : 'now'} · Kalshi</span>${rows.join('')}</div>`;
+        const pills = (isMl || isSoccer)
+          ? [mlPill, totalPill, spreadPill].filter(Boolean)
+          : [spreadPill, totalPill, mlPill].filter(Boolean);
+        if (pills.length) {
+          return `<div class="heat-lines" title="Open → ${gameStarted(game) ? 'close' : 'now'} · Kalshi" aria-label="Opening to current odds">${pills.join('')}</div>`;
         }
       }
-    }
-    if (window.LineMoves && typeof window.LineMoves.html === 'function') {
-      return window.LineMoves.html({ ...game, sides: board ? board.sides : [] }) || '';
     }
     return '';
   }
@@ -2611,9 +2621,12 @@
 
   function countsHtml(game, map) {
     const board = boardCounts(game) || zeroBoard(game);
+    const hasKalshi = !!(cacheRow(game) && cacheRow(game).kalshiLines);
+    const fallbackLm = (!hasKalshi && window.LineMoves && typeof window.LineMoves.html === 'function')
+      ? (window.LineMoves.html({ ...game, sides: board ? board.sides : [] }) || '')
+      : '';
     if (!board) {
-      const lm = heatLineMoveHtml(game, map, null);
-      return lm ? `<div class="heat-counts">${lm}</div>` : '';
+      return fallbackLm ? `<div class="heat-counts">${fallbackLm}</div>` : '';
     }
     const left = board.sides[0];
     const right = board.sides[1];
@@ -2633,8 +2646,7 @@
     const first = board.first
       ? `<p class="first-take" title="${esc(new Date(board.first.ts).toLocaleString())}">First ping: <strong>take ${esc(board.first.take)}</strong>${firstAt ? ` · ${esc(firstAt)}` : ''}</p>`
       : '';
-    const lineMove = heatLineMoveHtml(game, map, board);
-    return `<div class="heat-counts"><div class="sides">${countSide(left, !tied, false, board.locked)}${countSide(right, false, false, board.locked)}</div>${pre}<div class="bar" aria-hidden="true"><span class="a" style="width:${leftPct}%"></span><span class="b" style="width:${rightPct}%"></span></div><p class="lean">${lean}</p>${first}${lineMove}</div>`;
+    return `<div class="heat-counts"><div class="sides">${countSide(left, !tied, false, board.locked)}${countSide(right, false, false, board.locked)}</div>${pre}<div class="bar" aria-hidden="true"><span class="a" style="width:${leftPct}%"></span><span class="b" style="width:${rightPct}%"></span></div><p class="lean">${lean}</p>${first}${fallbackLm}</div>`;
   }
 
   function tapeHtml(game) {
@@ -2692,6 +2704,7 @@
           <span>Book wins ${pct(map.pos)} of chance</span>
         </div>
       </div>
+      ${heatLineMoveHtml(game, map, boardCounts(game))}
       <div class="heat-board">
         <div></div>${head}${body}
       </div>
