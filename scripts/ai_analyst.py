@@ -38,7 +38,8 @@ SYSTEM_INSTRUCTION = (
     "Be decisive when Pings AND Heat Map strongly align on the same side (7-10/10 confidence per doctrine). "
     "Signal priority order: #1 Orderbook Pings > #2 Open-to-Close Line Movement > #3 Heat Map exposure. "
     "Pass only when heat maps are balanced with no line edge, pings actively oppose the lean, or large-sample evidence is negative — never Pass solely due to small early handle in NCAAB/soccer. "
-    "All analysis is strictly PREGAME ONLY (opening-to-current pregame lines before tipoff). Never reference live scores or in-game live line drops."
+    "All analysis is strictly PREGAME ONLY (opening-to-current pregame lines before tipoff). Never reference live scores or in-game live line drops. "
+    "Read `pingsSummary` and `lineMoveSummary` verbatim—NEVER swap which team owns the pings. Shorter American odds (+182→+160 or -125→-141) mean positive steam TOWARD that team; longer odds (+153→+174) mean drifting AGAINST. When #1 Pings AND #2 Line Movement both align on Team A while #3 Heat Map favors Team B, #1 + #2 outrank #3: back Team A (6-8/10) and have Skeptic flag the opposing heat-map exposure."
 )
 
 RESPONSE_SCHEMA = {
@@ -196,7 +197,40 @@ def overlay_live_pings(game, pat, ping_groups):
         eff["pingSide"] = "DOG"
     else:
         eff["pingSide"] = "SPLIT"
+
+    sig = str(eff.get("signal") or "").strip()
+    if sig:
+        parts = [p.strip() for p in sig.split("·") if p.strip() and not re.match(r"^Pings\b", p.strip(), re.I)]
+        if total > 0:
+            parts.append(f"Pings {eff['pingSide']} {max(int(ap), int(hp))}/{total}")
+        eff["signal"] = " · ".join(parts)
     return eff
+
+
+def build_pings_summary(game, pat):
+    away_t = (pat or {}).get("awayTeam") or halves(game.get("matchup") or "")[0] or "Away"
+    home_t = (pat or {}).get("homeTeam") or halves(game.get("matchup") or "")[1] or "Home"
+    ap = int((pat or {}).get("awayPings") or 0)
+    hp = int((pat or {}).get("homePings") or 0)
+    total = ap + hp
+    if total == 0:
+        return "0-0 neutral pings (no pings on either side)"
+    fav_t = (pat or {}).get("favTeam") or ""
+    dog_t = (pat or {}).get("dogTeam") or ""
+    away_role = "AWAY/FAV" if fav_t == away_t else ("AWAY/DOG" if dog_t == away_t else "AWAY")
+    home_role = "HOME/FAV" if fav_t == home_t else ("HOME/DOG" if dog_t == home_t else "HOME")
+    base = f"{home_t} ({home_role}): {hp} pings vs {away_t} ({away_role}): {ap} pings"
+    if hp > ap:
+        verdict = f"PINGS {'STRONGLY ' if (hp - ap >= 3 or (hp >= 2 and hp >= ap * 2)) else ''}FAVOR {home_t} ({hp}-{ap})"
+    elif ap > hp:
+        verdict = f"PINGS {'STRONGLY ' if (ap - hp >= 3 or (ap >= 2 and ap >= hp * 2)) else ''}FAVOR {away_t} ({ap}-{hp})"
+    else:
+        verdict = f"SPLIT PINGS ({hp}-{ap})"
+    fp = (pat or {}).get("firstPing")
+    fp_txt = ""
+    if isinstance(fp, dict) and fp.get("take"):
+        fp_txt = f"; First Ping: {fp['take']}"
+    return f"{base} — {verdict}{fp_txt}"
 
 
 def build_line_move_summary(game, pat):
@@ -224,9 +258,10 @@ def build_line_move_summary(game, pat):
         if op is not None and np_ is not None:
             o_am, n_am = prob_to_american(op), prob_to_american(np_)
             dp = round((float(np_) - float(op)) * 100.0, 1)
-            if abs(dp) >= 0.5:
-                dir_txt = f"toward {label}" if dp > 0 else f"against {label}"
-                ml_parts.append(f"{label} ML {o_am}→{n_am} ({dp:+.1f}% prob {dir_txt})")
+            if dp >= 0.5:
+                ml_parts.append(f"{label} ML {o_am}→{n_am} (POSITIVE STEAM / shortened, {dp:+.1f}% prob toward {label})")
+            elif dp <= -0.5:
+                ml_parts.append(f"{label} ML {o_am}→{n_am} (drifted weaker / lengthened, {dp:+.1f}% prob against {label})")
             else:
                 ml_parts.append(f"{label} ML {n_am} (flat)")
     if ml_parts:
@@ -366,6 +401,7 @@ def build_prompt_batch(batch):
                 "openAmerican": prob_to_american(ml.get("homeOpen")),
                 "nowAmerican": prob_to_american(ml.get("homeNow")),
             },
+            "pingsSummary": build_pings_summary(g, pat),
             "lineMoveSummary": build_line_move_summary(g, pat),
             "total": {"open": tot.get("openLine"), "now": tot.get("nowLine")},
             "pattern": {
