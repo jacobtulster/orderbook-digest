@@ -2070,6 +2070,8 @@
         }
         const lean = heatLeanInfo(board, names, favSide);
         const hot = (side) => (lean && side === lean.side ? ` lean ${lean.kind}` : '');
+        const lmRow = (label, valHtml, deltaHtml) =>
+          `<div class="lm-row"><span class="lm-left"><span class="lm-k">${label}</span><span class="lm-val">${valHtml}</span></span><span class="lm-delta">${deltaHtml}</span></div>`;
 
         let spreadRow = '';
         if (kl.spread && Number.isFinite(kl.spread.homeOpen) && Number.isFinite(kl.spread.homeNow)) {
@@ -2080,65 +2082,77 @@
           const now = homeFav ? s.homeNow : -s.homeNow;
           const d = Math.round((now - open) * 10) / 10;
           const toward = d < 0 ? (homeFav ? 'home' : 'away') : (homeFav ? 'away' : 'home');
-          let move = 'no move';
+          const valHtml = d === 0
+            ? `${esc(favLbl)} ${lmLine(now)}`
+            : `${esc(favLbl)} ${lmLine(open)} → ${lmLine(now)}`;
+          let deltaHtml = 'no move';
           if (d < 0) {
-            move = `<b class="mv${hot(toward)}">−${fmtLineNum(Math.abs(d))} fav</b>`;
+            deltaHtml = `<b class="mv${hot(toward)}">−${fmtLineNum(Math.abs(d))} fav</b>`;
           } else if (d > 0) {
-            move = `<b class="mv${hot(toward)}">+${fmtLineNum(d)} dog</b>`;
+            deltaHtml = `<b class="mv${hot(toward)}">+${fmtLineNum(d)} dog</b>`;
           } else if (Number.isFinite(s.mainOpenProb) && Number.isFinite(s.mainNowProb)) {
             const mo = americanIntFromProb(s.mainOpenProb);
             const mn = americanIntFromProb(s.mainNowProb);
-            if (mo !== mn) move = `(${lmPrice(mo)} → ${lmPrice(mn)})`;
+            if (mo !== mn) deltaHtml = `${lmPrice(mo)} → ${lmPrice(mn)}`;
           }
-          spreadRow = `<div><span class="lm-k">Spread</span> ${esc(favLbl)} ${lmLine(open)} → ${lmLine(now)} · ${move}</div>`;
+          spreadRow = lmRow('Spread', valHtml, deltaHtml);
         }
 
         let totalRow = '';
         if (kl.total && Number.isFinite(kl.total.openLine) && Number.isFinite(kl.total.nowLine)) {
           const t = kl.total;
           const d = Math.round((t.nowLine - t.openLine) * 10) / 10;
-          const move = d === 0
-            ? 'no move'
-            : d > 0
-              ? `<b class="mv">+${fmtLineNum(d)} over</b>`
-              : `<b class="mv">−${fmtLineNum(Math.abs(d))} under</b>`;
-          totalRow = `<div><span class="lm-k">Total</span> ${fmtLineNum(t.openLine)} → ${fmtLineNum(t.nowLine)} · ${move}</div>`;
+          const valHtml = d === 0
+            ? fmtLineNum(t.nowLine)
+            : `${fmtLineNum(t.openLine)} → ${fmtLineNum(t.nowLine)}`;
+          let deltaHtml = 'no move';
+          if (d > 0) {
+            deltaHtml = `<b class="mv">+${fmtLineNum(d)} over</b>`;
+          } else if (d < 0) {
+            deltaHtml = `<b class="mv">−${fmtLineNum(Math.abs(d))} under</b>`;
+          } else if (Number.isFinite(t.mainStrike) && Number.isFinite(t.mainOpenProb) && Number.isFinite(t.mainNowProb)) {
+            const mo = americanIntFromProb(t.mainOpenProb);
+            const mn = americanIntFromProb(t.mainNowProb);
+            if (mo !== mn) deltaHtml = `O${fmtLineNum(t.mainStrike)} ${lmPrice(mo)} → ${lmPrice(mn)}`;
+          }
+          totalRow = lmRow('Total', valHtml, deltaHtml);
         }
 
         let mlRow = '';
         if (kl.ml) {
           const m = kl.ml;
-          if (!isSoccer && Number.isFinite(m.awayOpen) && Number.isFinite(m.awayNow) && Number.isFinite(m.homeOpen) && Number.isFinite(m.homeNow)) {
-            const aO = americanIntFromProb(m.awayOpen);
-            const aN = americanIntFromProb(m.awayNow);
-            const hO = americanIntFromProb(m.homeOpen);
-            const hN = americanIntFromProb(m.homeNow);
-            const toA = lmCents(aO) - lmCents(aN);
-            const toH = lmCents(hO) - lmCents(hN);
-            if (toA === 0 && toH === 0) {
-              const favTeam = hN <= aN ? homeLbl : awayLbl;
-              const favP = hN <= aN ? hN : aN;
-              mlRow = `<div><span class="lm-k">ML</span> ${esc(favTeam)} ${lmPrice(favP)} · no move</div>`;
-            } else {
-              const towardH = toH > 0 || (toH === 0 && toA < 0);
-              const side = towardH ? 'home' : 'away';
-              const team = towardH ? homeLbl : awayLbl;
-              const oP = towardH ? hO : aO;
-              const nP = towardH ? hN : aN;
-              const c = Math.abs(towardH ? toH : toA);
-              mlRow = `<div><span class="lm-k">ML</span> ${esc(team)} ${lmPrice(oP)} → ${lmPrice(nP)} · <b class="mv${hot(side)}">+${c}c toward ${esc(team)}</b></div>`;
+          const candidates = [];
+          if (Number.isFinite(m.awayOpen) && Number.isFinite(m.awayNow)) {
+            candidates.push({ side: 'away', label: awayLbl, openP: m.awayOpen, nowP: m.awayNow });
+          }
+          if (Number.isFinite(m.homeOpen) && Number.isFinite(m.homeNow)) {
+            candidates.push({ side: 'home', label: homeLbl, openP: m.homeOpen, nowP: m.homeNow });
+          }
+          if (isSoccer && Number.isFinite(m.tieOpen) && Number.isFinite(m.tieNow)) {
+            candidates.push({ side: 'tie', label: 'Draw', openP: m.tieOpen, nowP: m.tieNow });
+          }
+          if (candidates.length) {
+            for (const cand of candidates) {
+              cand.o = americanIntFromProb(cand.openP);
+              cand.n = americanIntFromProb(cand.nowP);
+              cand.c = lmCents(cand.o) - lmCents(cand.n);
             }
-          } else if (isSoccer) {
-            const sideBits = (label, op, nw) => {
-              const txt = probMoveHtml(op, nw);
-              return txt ? `${esc(label)} ${txt}` : '';
-            };
-            const bits = [
-              sideBits(awayLbl, m.awayOpen, m.awayNow),
-              sideBits('Draw', m.tieOpen, m.tieNow),
-              sideBits(homeLbl, m.homeOpen, m.homeNow),
-            ].filter(Boolean).join(' · ');
-            if (bits) mlRow = `<div><span class="lm-k">ML</span> ${bits}</div>`;
+            const pos = candidates.filter((cand) => cand.c > 0).sort((a, b) => b.c - a.c);
+            const allFlat = candidates.every((cand) => cand.c === 0);
+            let pick;
+            if (pos.length) {
+              pick = pos[0];
+            } else if (allFlat) {
+              pick = candidates.slice().sort((a, b) => b.nowP - a.nowP)[0];
+            } else {
+              pick = candidates.slice().sort((a, b) => Math.abs(b.c) - Math.abs(a.c))[0];
+            }
+            if (pick.c === 0) {
+              mlRow = lmRow('ML', `${esc(pick.label)} ${lmPrice(pick.n)}`, 'no move');
+            } else {
+              const cTxt = pick.c > 0 ? `+${pick.c}c` : `${pick.c}c`;
+              mlRow = lmRow('ML', `${esc(pick.label)} ${lmPrice(pick.o)} → ${lmPrice(pick.n)}`, `<b class="mv${hot(pick.side)}">${cTxt} ${esc(pick.label)}</b>`);
+            }
           }
         }
 
