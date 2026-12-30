@@ -33,7 +33,7 @@ SYSTEM_INSTRUCTION = (
     "- verdict: 1 punchy sentence final call synthesizing both (take side or Pass).\n"
     "Be decisive when Pings AND Heat Map strongly align on the same side (7-10/10 confidence per doctrine). "
     "Signal priority order: #1 Orderbook Pings > #2 Open-to-Close Line Movement > #3 Heat Map exposure. "
-    "Pass only when books are thin/balanced, signals conflict without clear dominance, or proven large-sample data is negative."
+    "Pass only when heat maps are balanced with no line edge, pings actively oppose the lean, or large-sample evidence is negative — never Pass solely due to small early handle in NCAAB/soccer."
 )
 
 RESPONSE_SCHEMA = {
@@ -298,7 +298,7 @@ def build_system_instruction(learning, doctrine=None):
             d_lines = []
             for idx, r in enumerate(d_rules, 1):
                 d_lines.append(f"  {idx}. [{r.get('scope','ALL')}/{r.get('weight','high')}] {r.get('rule','')}")
-            for ex in d_exs[:2]:
+            for ex in d_exs[:3]:
                 eo = ex.get("expectedOutput") or {}
                 d_lines.append(
                     f"  CALIBRATION EXAMPLE ({ex.get('sport','')} {ex.get('matchup','')}): {ex.get('spot','')} "
