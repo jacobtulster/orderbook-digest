@@ -407,34 +407,42 @@
     if (!pat && !ai) return '';
 
     const pills = [];
-    const drawers = [];
+    const lines = [];
+    let analogsHtml = '';
+    let verdictHtml = '';
+    let stampHtml = '';
+
     if (pat) {
       const lean = String(pat.lean || 'PASS').toUpperCase();
       const tone = lean === 'DOG' ? 'dog' : (lean === 'FAV' ? 'fav' : 'pass');
       const id = `pat:${key}`;
       const isOpen = heat.intelOpen.has(id);
       const rec = pat.record ? `${pat.record} (${Math.round(Number(pat.winPct) || 0)}%)` : '';
-      pills.push(`<button type="button" class="intel-pill ${tone}${isOpen ? ' open' : ''}" data-intel="${esc(id)}"><small>Pattern</small><span>${esc(pat.archetype || 'SIGNAL')}</span>${rec ? ` · <b>${esc(rec)}</b>` : ''} · ${esc(lean)}</button>`);
-      if (isOpen) {
-        const roiTxt = Number.isFinite(Number(pat.edgePct)) ? `${Number(pat.edgePct) >= 0 ? '+' : ''}${Number(pat.edgePct).toFixed(1)}% est ROI` : '';
-        const analogs = Array.isArray(pat.analogs) && pat.analogs.length
-          ? `<div class="intel-analogs">${pat.analogs.map((a) => `<div class="intel-analog"><span class="intel-wl ${a.won ? 'w' : 'l'}">${a.won ? 'W' : 'L'}</span><span class="intel-am">${esc(pretty(a.matchup || ''))}</span><span class="intel-meta">${esc(a.sport || '')} ${esc(a.line || '')} · ${esc(String(a.date || '').slice(5))} · ${esc(a.sim || 0)}%</span></div>`).join('')}</div>`
-          : '';
-        drawers.push(`<div class="intel-box"><div class="intel-row"><b>${esc(pat.signal || 'Historical k-NN match')}</b><span>${esc(roiTxt)} · n=${esc(pat.sample || 0)}/${esc(pat.historyTotal || 0)} (${esc(pat.scope || 'ALL')})</span></div>${analogs}</div>`);
+      const hasAnalogs = Array.isArray(pat.analogs) && pat.analogs.length > 0;
+      const roiTxt = Number.isFinite(Number(pat.edgePct)) ? `${Number(pat.edgePct) >= 0 ? '+' : ''}${Number(pat.edgePct).toFixed(1)}% est ROI` : '';
+      pills.push(`<button type="button" class="intel-pill ${tone}${isOpen ? ' open' : ''}" data-intel="${esc(id)}"><small>Pattern</small><span>${esc(pat.archetype || 'SIGNAL')}</span>${rec ? ` · <b>${esc(rec)}</b>` : ''} · ${esc(lean)}${hasAnalogs ? ` <small>${isOpen ? '▴' : '▾'}</small>` : ''}</button>`);
+      lines.push(`<div class="intel-row"><b>${esc(pat.signal || 'Historical k-NN match')}</b><span>${esc(roiTxt)} · n=${esc(pat.sample || 0)}/${esc(pat.historyTotal || 0)} (${esc(pat.scope || 'ALL')})</span></div>`);
+      if (isOpen && hasAnalogs) {
+        analogsHtml = `<div class="intel-analogs">${pat.analogs.map((a) => `<div class="intel-analog"><span class="intel-wl ${a.won ? 'w' : 'l'}">${a.won ? 'W' : 'L'}</span><span class="intel-am">${esc(pretty(a.matchup || ''))}</span><span class="intel-meta">${esc(a.sport || '')} ${esc(a.line || '')} · ${esc(String(a.date || '').slice(5))} · ${esc(a.sim || 0)}%</span></div>`).join('')}</div>`;
+      }
+      if (!ai) {
+        const call = lean === 'PASS' ? 'Pass' : `Lean ${pretty(pat.leanTeam || lean)}`;
+        verdictHtml = `<div class="intel-role verdict"><b>Verdict</b> ${esc(call)}${rec ? ` (${esc(rec)}${roiTxt ? `, ${esc(roiTxt)}` : ''})` : ''}</div>`;
       }
     }
+
     if (ai) {
       const side = String(ai.side || 'pass').toLowerCase();
       const tone = side === 'pass' ? 'pass' : (pat && pat.lean === 'DOG' ? 'dog' : (pat && pat.lean === 'FAV' ? 'fav' : 'ai'));
-      const id = `ai:${key}`;
-      const isOpen = heat.intelOpen.has(id);
       const tStr = ai.updatedAt ? new Date(ai.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-      pills.push(`<button type="button" class="intel-pill ${tone}${isOpen ? ' open' : ''}" data-intel="${esc(id)}"><small>AI ${esc(ai.confidence || '—')}/10</small><span>${esc(ai.pick || 'Pass')}</span></button>`);
-      if (isOpen) {
-        drawers.push(`<div class="intel-box"><div class="intel-role"><b>Hunter</b> ${esc(ai.hunter || '—')}</div><div class="intel-role"><b>Skeptic</b> ${esc(ai.skeptic || '—')}</div><div class="intel-role verdict"><b>Verdict</b> ${esc(ai.verdict || '—')}</div><div class="intel-stamp">${esc(ai.trigger || 'Update')}${tStr ? ` · ${esc(tStr)}` : ''}</div></div>`);
-      }
+      pills.push(`<span class="intel-pill ${tone} static"><small>AI ${esc(ai.confidence || '—')}/10</small><span>${esc(ai.pick || 'Pass')}</span></span>`);
+      lines.push(`<div class="intel-role"><b>Hunter</b> ${esc(ai.hunter || '—')}</div>`);
+      lines.push(`<div class="intel-role"><b>Skeptic</b> ${esc(ai.skeptic || '—')}</div>`);
+      verdictHtml = `<div class="intel-role verdict"><b>Verdict</b> ${esc(ai.verdict || '—')}</div>`;
+      stampHtml = `<div class="intel-stamp">${esc(ai.trigger || 'Update')}${tStr ? ` · ${esc(tStr)}` : ''}</div>`;
     }
-    return `<div class="heat-intel"><div class="intel-pills">${pills.join('')}</div>${drawers.join('')}</div>`;
+
+    return `<div class="heat-intel"><div class="intel-pills">${pills.join('')}</div><div class="intel-box">${lines.join('')}${analogsHtml}${verdictHtml}${stampHtml}</div></div>`;
   }
 
   function snapshotBooks(game, names) {
