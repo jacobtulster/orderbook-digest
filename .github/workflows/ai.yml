@@ -1,0 +1,34 @@
+name: AI game analyst
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ai-analyst
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install google-genai
+        run: pip install google-genai
+
+      - name: Run 3-role AI analyst and upload to R2
+        env:
+          HEAT_API_URL: ${{ secrets.HEAT_API_URL }}
+          HEAT_WRITE_TOKEN: ${{ secrets.HEAT_WRITE_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
+        run: python -u scripts/ai_analyst.py

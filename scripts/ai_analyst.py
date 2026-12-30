@@ -1,0 +1,324 @@
+"""Phase 3 Event-Driven 3-Role AI Analyst (Signal Hunter -> Skeptic -> Verdict) via Gemini API."""
+from __future__ import annotations
+
+import gzip
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+
+HEAT_API_URL = os.environ.get("HEAT_API_URL", "").strip().rstrip("/")
+HEAT_WRITE_TOKEN = os.environ.get("HEAT_WRITE_TOKEN", "").strip()
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+FEED_DIGEST = os.environ.get("PING_DIGEST_URL", "https://orderbook-pings.fly.dev/digest").strip()
+UA = "orderbook-ai-analyst/1.0"
+
+BATCH_SIZE = 5
+COOLDOWN_SEC = 900  # 15 min per game between event-driven re-runs
+
+SYSTEM_INSTRUCTION = (
+    "You are a 3-role sharp sports-betting trading desk analyzing orderbook heat maps, "
+    "Kalshi opening-to-current line movement, orderbook ping imbalances, and historical k-NN analogs. "
+    "For each game, produce concise, numbers-grounded analysis with three roles:\n"
+    "- hunter: 1 punchy sentence arguing the strongest directional edge.\n"
+    "- skeptic: 1 punchy sentence identifying the biggest risk, trap, or missing sample.\n"
+    "- verdict: 1 punchy sentence final call synthesizing both (take side or Pass).\n"
+    "Be honest about small samples and thin liquidity. Use 'pass' when edge is weak."
+)
+
+RESPONSE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "games": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string"},
+                    "side": {"type": "string", "enum": ["away", "home", "pass"]},
+                    "pick": {"type": "string"},
+                    "confidence": {"type": "integer", "minimum": 1, "maximum": 10},
+                    "hunter": {"type": "string"},
+                    "skeptic": {"type": "string"},
+                    "verdict": {"type": "string"},
+                },
+                "required": ["key", "side", "pick", "confidence", "hunter", "skeptic", "verdict"],
+            },
+        }
+    },
+    "required": ["games"],
+}
+
+
+def r2_get_json(path):
+    url = f"{HEAT_API_URL}/{path.lstrip('/')}"
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=25) as res:
+            raw = res.read()
+            if raw[:2] == b"\x1f\x8b":
+                raw = gzip.decompress(raw)
+            return json.loads(raw.decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        if err.code == 404:
+            return None
+        print(f"[ai] GET {path} HTTP {err.code}", flush=True)
+        return None
+    except Exception as err:
+        print(f"[ai] GET {path} failed: {err}", flush=True)
+        return None
+
+
+def r2_put(key, obj, games_count=None):
+    raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+    body = gzip.compress(raw, compresslevel=6)
+    url = f"{HEAT_API_URL}/upload/{urllib.parse.quote(key, safe='/')}"
+    headers = {
+        "Authorization": f"Bearer {HEAT_WRITE_TOKEN}",
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Encoding": "gzip",
+        "User-Agent": UA,
+        "X-Updated-At": datetime.now(timezone.utc).isoformat(),
+    }
+    if games_count is not None:
+        headers["X-Games-Count"] = str(games_count)
+    req = urllib.request.Request(url, data=body, headers=headers, method="PUT")
+    with urllib.request.urlopen(req, timeout=30) as res:
+        res.read()
+        print(f"[ai] uploaded {key} ({len(body)//1024}KB gz, {games_count} games)", flush=True)
+        return 200 <= res.status < 300
+
+
+def time_bucket(game):
+    live = game.get("live") or {}
+    if live.get("state") == "in":
+        return "live"
+    start_ms = game.get("startMs")
+    if not start_ms:
+        return "unknown"
+    mins = (float(start_ms) - time.time() * 1000.0) / 60000.0
+    if mins <= 0:
+        return "live"
+    if mins <= 30:
+        return "<30m"
+    if mins <= 120:
+        return "<2h"
+    if mins <= 360:
+        return "2-6h"
+    return ">6h"
+
+
+def make_fingerprint(game, pat):
+    kl = game.get("kalshiLines") or {}
+    sp = kl.get("spread") or {}
+    ml = kl.get("ml") or {}
+    return {
+        "bucket": time_bucket(game),
+        "spreadNow": sp.get("homeNow"),
+        "mlHomeNow": ml.get("homeNow"),
+        "pingTotal": int((pat or {}).get("pingTotal") or 0),
+        "pingSide": str((pat or {}).get("pingSide") or "NONE"),
+        "houseSkewPct": float((pat or {}).get("houseSkewPct") or 0.0),
+        "dollars": float((pat or {}).get("dollars") or 0.0),
+    }
+
+
+def detect_trigger(game, prev_entry, fp, now_ts):
+    if not prev_entry:
+        return "Initial scan"
+    prev_at = prev_entry.get("updatedAt") or ""
+    try:
+        age = now_ts - datetime.fromisoformat(prev_at.replace("Z", "+00:00")).timestamp()
+    except Exception:
+        age = COOLDOWN_SEC + 1
+    if age < COOLDOWN_SEC:
+        return None
+    pfp = prev_entry.get("fp") or {}
+    reasons = []
+    if fp["bucket"] != pfp.get("bucket"):
+        reasons.append(f"window→{fp['bucket']}")
+    if fp["spreadNow"] is not None and pfp.get("spreadNow") is not None:
+        if abs(float(fp["spreadNow"]) - float(pfp["spreadNow"])) >= 0.5:
+            reasons.append(f"spread {pfp['spreadNow']}→{fp['spreadNow']}")
+    elif fp["mlHomeNow"] is not None and pfp.get("mlHomeNow") is not None:
+        if abs(float(fp["mlHomeNow"]) - float(pfp["mlHomeNow"])) >= 0.03:
+            reasons.append("ML move ≥3c")
+    dp = abs(fp["pingTotal"] - int(pfp.get("pingTotal") or 0))
+    if dp >= 2 or (fp["pingSide"] != pfp.get("pingSide") and fp["pingTotal"] > 0):
+        reasons.append(f"pings {pfp.get('pingTotal', 0)}→{fp['pingTotal']}")
+    if abs(fp["houseSkewPct"] - float(pfp.get("houseSkewPct") or 0.0)) >= 0.05:
+        reasons.append("skew shift")
+    prev_d = float(pfp.get("dollars") or 0.0)
+    if prev_d > 5000 and fp["dollars"] >= prev_d * 1.35:
+        reasons.append("volume surge")
+    return " · ".join(reasons) if reasons else None
+
+
+def build_prompt_batch(batch):
+    items = []
+    for g, pat, trigger in batch:
+        kl = g.get("kalshiLines") or {}
+        sp = kl.get("spread") or {}
+        ml = kl.get("ml") or {}
+        tot = kl.get("total") or {}
+        items.append({
+            "key": g["key"],
+            "sport": g.get("sport"),
+            "matchup": g.get("matchup"),
+            "status": (g.get("live") or {}).get("state") or "pre",
+            "window": time_bucket(g),
+            "trigger": trigger,
+            "spreadHome": {"open": sp.get("homeOpen"), "now": sp.get("homeNow")},
+            "mlHome": {"open": ml.get("homeOpen"), "now": ml.get("homeNow")},
+            "total": {"open": tot.get("openLine"), "now": tot.get("nowLine")},
+            "pattern": {
+                "archetype": pat.get("archetype"),
+                "lean": pat.get("lean"),
+                "record": pat.get("record"),
+                "winPct": pat.get("winPct"),
+                "edgePct": pat.get("edgePct"),
+                "sample": pat.get("sample"),
+                "dollars": pat.get("dollars"),
+                "houseNeed": pat.get("houseNeed"),
+                "houseSkewPct": pat.get("houseSkewPct"),
+                "pingTotal": pat.get("pingTotal"),
+                "pingSide": pat.get("pingSide"),
+                "signal": pat.get("signal"),
+            } if pat else None,
+        })
+    return (
+        "Analyze each game below and return structured JSON matching the schema "
+        "(exact same `key` strings). Keep each role to 1 crisp sentence.\n\n"
+        + json.dumps(items, separators=(",", ":"))
+    )
+
+
+def extract_text(interaction):
+    if getattr(interaction, "output_text", None):
+        return interaction.output_text
+    outputs = getattr(interaction, "outputs", None)
+    if outputs:
+        last = outputs[-1]
+        if getattr(last, "text", None):
+            return last.text
+    steps = getattr(interaction, "steps", None) or []
+    for step in reversed(steps):
+        for part in getattr(step, "content", None) or []:
+            if getattr(part, "text", None):
+                return part.text
+    return ""
+
+
+def call_gemini_batch(client, batch):
+    prompt = build_prompt_batch(batch)
+    for attempt in range(3):
+        try:
+            interaction = client.interactions.create(
+                model=GEMINI_MODEL,
+                system_instruction=SYSTEM_INSTRUCTION,
+                input=prompt,
+                response_format={
+                    "type": "text",
+                    "mime_type": "application/json",
+                    "schema": RESPONSE_SCHEMA,
+                },
+            )
+            text = extract_text(interaction)
+            data = json.loads(text)
+            return data.get("games") or []
+        except Exception as err:
+            msg = str(err)
+            if attempt < 2 and ("429" in msg or "RESOURCE_EXHAUSTED" in msg or "503" in msg):
+                wait = 4.0 * (attempt + 1)
+                print(f"[ai] Gemini retry {attempt+1}/2 in {wait:.0f}s: {err}", flush=True)
+                time.sleep(wait)
+                continue
+            print(f"[ai] Gemini batch failed: {err}", flush=True)
+            return []
+    return []
+
+
+def main():
+    if not GEMINI_API_KEY:
+        print("[ai] GEMINI_API_KEY not set; skipping run", flush=True)
+        return
+    if not (HEAT_API_URL and HEAT_WRITE_TOKEN):
+        print("[ai] HEAT_API_URL/HEAT_WRITE_TOKEN not set; skipping run", flush=True)
+        return
+
+    from google import genai
+
+    books_data = r2_get_json("books.json") or {}
+    games = books_data.get("games") or []
+    patterns_data = r2_get_json("patterns.json") or {}
+    pat_map = patterns_data.get("games") or {}
+    prev_ai = r2_get_json("ai.json") or {}
+    prev_games = prev_ai.get("games") or {}
+
+    now_dt = datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
+    now_ts = now_dt.timestamp()
+
+    keep_keys = {g["key"] for g in games if g.get("key")}
+    merged = {k: v for k, v in prev_games.items() if k in keep_keys}
+
+    to_run = []
+    for g in games:
+        key = g.get("key")
+        if not key:
+            continue
+        state = (g.get("live") or {}).get("state") or "pre"
+        if state == "post":
+            continue
+        pat = pat_map.get(key)
+        fp = make_fingerprint(g, pat)
+        trigger = detect_trigger(g, prev_games.get(key), fp, now_ts)
+        if trigger:
+            to_run.append((g, pat, trigger, fp))
+
+    print(f"[ai] model={GEMINI_MODEL} active={len(games)} triggered={len(to_run)} cached={len(merged)}", flush=True)
+    if not to_run:
+        return
+
+    client = genai.Client(api_key=GEMINI_API_KEY)
+    updated = 0
+    for i in range(0, len(to_run), BATCH_SIZE):
+        chunk = to_run[i:i + BATCH_SIZE]
+        meta_by_key = {g["key"]: (trig, fp) for g, _, trig, fp in chunk}
+        results = call_gemini_batch(client, [(g, pat, trig) for g, pat, trig, _ in chunk])
+        for row in results:
+            k = row.get("key")
+            if not k or k not in meta_by_key:
+                continue
+            trig, fp = meta_by_key[k]
+            merged[k] = {
+                "side": str(row.get("side") or "pass"),
+                "pick": str(row.get("pick") or "Pass"),
+                "confidence": int(max(1, min(10, int(row.get("confidence") or 5)))),
+                "hunter": str(row.get("hunter") or ""),
+                "skeptic": str(row.get("skeptic") or ""),
+                "verdict": str(row.get("verdict") or ""),
+                "trigger": trig,
+                "updatedAt": now_iso,
+                "fp": fp,
+            }
+            updated += 1
+        if i + BATCH_SIZE < len(to_run):
+            time.sleep(1.0)
+
+    payload = {
+        "updatedAt": now_iso,
+        "model": GEMINI_MODEL,
+        "games": merged,
+    }
+    r2_put("live/ai.json.gz", payload, games_count=len(merged))
+    print(f"[ai] updated {updated} games (total cached: {len(merged)})", flush=True)
+
+
+if __name__ == "__main__":
+    main()

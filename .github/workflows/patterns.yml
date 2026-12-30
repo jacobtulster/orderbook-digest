@@ -1,0 +1,32 @@
+name: Pattern engine
+
+on:
+  schedule:
+    - cron: "*/20 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: pattern-engine
+  cancel-in-progress: true
+
+jobs:
+  patterns:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install DuckDB
+        run: pip install duckdb
+
+      - name: Run historical pattern engine and upload to R2
+        env:
+          HEAT_API_URL: ${{ secrets.HEAT_API_URL }}
+          HEAT_WRITE_TOKEN: ${{ secrets.HEAT_WRITE_TOKEN }}
+        run: python -u scripts/pattern_engine.py
