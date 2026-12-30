@@ -3,6 +3,12 @@
   "updatedAt": "2026-12-30",
   "rules": [
     {
+      "id": "perfect_10_trifecta",
+      "scope": "ALL",
+      "weight": "high",
+      "rule": "Exact 10/10 confidence rubric — 10/10 for FAV requires all three aligned: (1) ideal heat map for FAV to cover, (2) more pings on FAV, and (3) Open-to-Close line moving TOWARD FAV. 10/10 for DOG requires all three aligned: (1) ideal heat map for DOG to cover, (2) more pings on DOG, and (3) Open-to-Close line moving TOWARD DOG (or frozen). Missing one pillar caps confidence below 10 (e.g. 7-8/10 when Pings + Heat Map strongly align but line moved against you, or 6-7/10 when Heat Map + Line align with zero pings)."
+    },
+    {
       "id": "dual_confluence",
       "scope": "ALL",
       "weight": "high",
