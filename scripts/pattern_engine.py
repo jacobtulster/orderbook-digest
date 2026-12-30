@@ -357,8 +357,8 @@ def load_roi_history():
 
 def grade_archive_pair(key, pre_snap, post_snap):
     live = (post_snap or {}).get("live") or {}
-    sa = live.get("awayScore")
-    sh = live.get("homeScore")
+    sa = live.get("away") if live.get("away") is not None else live.get("awayScore")
+    sh = live.get("home") if live.get("home") is not None else live.get("homeScore")
     if sa is None or sh is None:
         return None
     try:
@@ -523,6 +523,23 @@ def load_live_pings():
         return []
 
 
+def _is_pre1h_alert(alert):
+    t = str(alert.get("timeText") or "").strip().lower()
+    if not t:
+        return False
+    if "live" in t or "started" in t or "about to tip" in t:
+        return False
+    if re.search(r"\d+\s*d", t) or re.search(r"\d+\s*h", t):
+        m_h = re.search(r"(\d+)\s*h", t)
+        m_m = re.search(r"(\d+)\s*m", t)
+        if not re.search(r"\d+\s*d", t) and m_h:
+            mins = int(m_h.group(1)) * 60 + (int(m_m.group(1)) if m_m else 0)
+            return mins <= 60
+        return False
+    m_m = re.search(r"(\d+)\s*m", t)
+    return bool(m_m and int(m_m.group(1)) <= 60)
+
+
 def group_pings(alerts):
     groups = {}
     for a in alerts or []:
@@ -534,29 +551,45 @@ def group_pings(alerts):
         if not away or not home:
             continue
         gk = a.get("gameId") or f"{sport}|{matchup.upper()}"
-        grp = groups.setdefault(gk, {"sport": sport, "away": away, "home": home, "awayCount": 0, "homeCount": 0})
+        grp = groups.setdefault(gk, {
+            "sport": sport, "away": away, "home": home,
+            "awayCount": 0, "homeCount": 0,
+            "pre1hAway": 0, "pre1hHome": 0,
+            "firstPing": None,
+        })
         team = str(a.get("team") or "")
-        if name_score(team, away) >= name_score(team, home):
+        is_away = name_score(team, away) >= name_score(team, home)
+        if is_away:
             grp["awayCount"] += 1
+            if _is_pre1h_alert(a):
+                grp["pre1hAway"] += 1
         else:
             grp["homeCount"] += 1
+            if _is_pre1h_alert(a):
+                grp["pre1hHome"] += 1
+        ts = str(a.get("ts") or "")
+        if ts and (grp["firstPing"] is None or ts < grp["firstPing"]["ts"]):
+            grp["firstPing"] = {"team": team, "take": str(a.get("take") or team), "ts": ts}
     return list(groups.values())
 
 
 def match_pings_for_game(game, ping_groups):
     sport = norm_sport(game.get("sport"))
     away, home = halves(game.get("matchup"))
+    empty = (0, 0, 0, 0, None)
     if not away or not home:
-        return 0, 0
-    best = (0.0, 0, 0)
+        return empty
+    best = (0.0, *empty)
     for grp in ping_groups:
         if grp["sport"] and sport and grp["sport"] != sport:
             continue
         sc, swapped = match_pair(away, home, grp["away"], grp["home"])
         if sc > best[0]:
-            ac, hc = (grp["homeCount"], grp["awayCount"]) if swapped else (grp["awayCount"], grp["homeCount"])
-            best = (sc, ac, hc)
-    return best[1], best[2]
+            if swapped:
+                best = (sc, grp["homeCount"], grp["awayCount"], grp["pre1hHome"], grp["pre1hAway"], grp["firstPing"])
+            else:
+                best = (sc, grp["awayCount"], grp["homeCount"], grp["pre1hAway"], grp["pre1hHome"], grp["firstPing"])
+    return best[1:]
 
 
 def classify_archetype(dollars, house_skew_dog, ping_total, ping_share, agreement, line_move_fav):
@@ -736,7 +769,7 @@ def main():
         fav_side = li["favSide"]
         dog_side = "away" if fav_side == "home" else "home"
 
-        pa, ph = match_pings_for_game(g, ping_groups)
+        pa, ph, pre1h_a, pre1h_h, first_ping = match_pings_for_game(g, ping_groups)
         ping_total = pa + ph
         fav_pings = pa if fav_side == "away" else ph
         dog_pings = pa if dog_side == "away" else ph
@@ -806,6 +839,7 @@ def main():
             parts.append(f"ML {li['lineMoveCents']:+.0f}c")
         signal = " · ".join(parts) if parts else "Thin book / waiting for flow"
 
+        kl_sp = ((g.get("kalshiLines") or {}).get("spread") or {})
         out_games[key] = {
             "archetype": archetype,
             "lean": lean,
@@ -819,6 +853,19 @@ def main():
             "dollars": round(exp["dollars"]),
             "houseSkewPct": round(house_skew_dog, 3),
             "houseNeed": house_need_side,
+            "houseAwayPl": round(exp["awayPl"]),
+            "houseHomePl": round(exp["homePl"]),
+            "awayTeam": away,
+            "homeTeam": home,
+            "dogTeam": dog_team,
+            "favTeam": fav_team,
+            "awayPings": pa,
+            "homePings": ph,
+            "pre1hAway": pre1h_a,
+            "pre1hHome": pre1h_h,
+            "firstPing": first_ping,
+            "spreadHomeOpen": kl_sp.get("homeOpen"),
+            "spreadHomeNow": kl_sp.get("homeNow"),
             "pingTotal": ping_total,
             "pingSide": ping_side,
             "agreement": int(agreement),

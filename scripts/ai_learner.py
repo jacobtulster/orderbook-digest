@@ -301,8 +301,8 @@ def main():
         live = live_map.get(key) or g.get("live") or {}
         if str(live.get("state") or "") != "post":
             continue
-        sa = live.get("awayScore")
-        sh = live.get("homeScore")
+        sa = live.get("away") if live.get("away") is not None else live.get("awayScore")
+        sh = live.get("home") if live.get("home") is not None else live.get("homeScore")
         if sa is None or sh is None:
             continue
         try:

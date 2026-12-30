@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "*/10 * * * *"
   workflow_dispatch:
+    inputs:
+      force_reanalyze:
+        description: "Re-analyze all active games"
+        type: boolean
+        default: false
 
 concurrency:
   group: ai-analyst
@@ -39,4 +44,5 @@ jobs:
           HEAT_WRITE_TOKEN: ${{ secrets.HEAT_WRITE_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
+          FORCE_REANALYZE: ${{ inputs.force_reanalyze && '1' || '' }}
         run: python -u scripts/ai_analyst.py

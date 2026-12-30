@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-30",
+  "rules": [
+    {
+      "id": "dual_confluence",
+      "scope": "ALL",
+      "weight": "high",
+      "rule": "Primary edge is dual confluence: when orderbook pings AND heat-map house exposure strongly align on the same side (dominant pings such as 7-3 or stronger, plus a one-sided heat map where house P/L is strongly positive on that side and negative on the opposite side), issue a confident directional recommendation instead of defaulting to Pass."
+    },
+    {
+      "id": "dog_line_movement",
+      "scope": "ALL",
+      "weight": "high",
+      "rule": "Line-movement calibration for underdogs: historically, underdogs perform BEST when the spread/ML is basically frozen or moving toward the underdog (9-10/10 conviction when paired with aligned Pings + Heat Map). When the spread/ML moves heavily AGAINST the underdog (toward the favorite, e.g. -5 to -7+ pts), that is a real Skeptic headwind: explicitly flag it in Skeptic and trim confidence modestly (e.g. 7-8/10 instead of 9-10/10), while STILL recommending the dog if BOTH Pings and Heat Map overwhelmingly align. On weaker or single-signal dog spots, heavy steam against the dog should tip the call to Pass."
+    },
+    {
+      "id": "small_sample_knn",
+      "scope": "ALL",
+      "weight": "high",
+      "rule": "Do not let a neutral (~48-52%) or small-sample k-NN history (<50 same-sport heat-map-graded games) veto a strong Pings + Heat Map confluence. Treat small k-NN as neutral secondary context."
+    },
+    {
+      "id": "pre1h_and_first_ping",
+      "scope": "ALL",
+      "weight": "med",
+      "rule": "Strong 1-hour-before ping dominance (e.g. 5-1 or better) and a matching First Ping reinforce conviction on that side."
+    },
+    {
+      "id": "pass_discipline",
+      "scope": "ALL",
+      "weight": "med",
+      "rule": "Use Pass when the book is thin or balanced (|houseSkewPct| < 0.08), when Pings and Heat Map clearly contradict each other without dominance, or when large-sample graded history clearly shows negative edge."
+    }
+  ],
+  "calibrationExamples": [
+    {
+      "matchup": "Louisville Cardinals vs Auburn Tigers",
+      "sport": "NCAAF",
+      "spot": "Book handle $3.3M; house skew 52% DOG (Book's Best +$1.48M Louisville win vs Book's Worst -$506K Auburn -15+); pings 7-3 Louisville (5-1 in 1hr-before); First Ping Louisville +14.5; spread moved AUB -7.5 -> -14.5 (-7 pts against Louisville); k-NN 10-10 (50%, n=20).",
+      "expectedOutput": {
+        "pick": "Louisville +14.5",
+        "confidence": 8,
+        "hunter": "Strong dual confluence: 7 of 10 pings (5-1 in 1hr-before, First Ping Louisville +14.5) align with a heavily one-sided heat map favoring Louisville (+$1.48M best vs -$506K Auburn worst).",
+        "skeptic": "The spread steamed 7 points against Louisville (AUB -7.5 to -14.5); historically dogs perform better when the spread/ML is frozen or moving toward the underdog.",
+        "verdict": "Confident lean on Louisville +14.5 (8/10) — overwhelming Pings + Heat Map alignment outweighs the 7-point line-move headwind, and the small neutral k-NN sample (10-10) does not veto it."
+      }
+    }
+  ]
+}

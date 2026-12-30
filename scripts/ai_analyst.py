@@ -17,6 +17,8 @@ HEAT_WRITE_TOKEN = os.environ.get("HEAT_WRITE_TOKEN", "").strip()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
 FEED_DIGEST = os.environ.get("PING_DIGEST_URL", "https://orderbook-pings.fly.dev/digest").strip()
+FORCE_REANALYZE = os.environ.get("FORCE_REANALYZE", "").strip() in ("1", "true", "yes")
+DOCTRINE_PATH = os.path.join(os.path.dirname(__file__), "ai_doctrine.json")
 UA = "orderbook-ai-analyst/1.0"
 
 BATCH_SIZE = 12
@@ -26,10 +28,11 @@ SYSTEM_INSTRUCTION = (
     "You are a 3-role sharp sports-betting trading desk analyzing orderbook heat maps, "
     "Kalshi opening-to-current line movement, orderbook ping imbalances, and historical k-NN analogs. "
     "For each game, produce concise, numbers-grounded analysis with three roles:\n"
-    "- hunter: 1 punchy sentence arguing the strongest directional edge.\n"
-    "- skeptic: 1 punchy sentence identifying the biggest risk, trap, or missing sample.\n"
+    "- hunter: 1 punchy sentence arguing the strongest directional edge (pings + heat-map P/L/skew).\n"
+    "- skeptic: 1 punchy sentence identifying the biggest risk (especially line movement against the dog, trap, or thin book).\n"
     "- verdict: 1 punchy sentence final call synthesizing both (take side or Pass).\n"
-    "Be honest about small samples and thin liquidity. Use 'pass' when edge is weak."
+    "Be decisive when Pings AND Heat Map strongly align on the same side (7-10/10 confidence per doctrine). "
+    "Pass only when books are thin/balanced, signals conflict without clear dominance, or proven large-sample data is negative."
 )
 
 RESPONSE_SCHEMA = {
@@ -187,6 +190,15 @@ def build_prompt_batch(batch):
                 "dollars": pat.get("dollars"),
                 "houseNeed": pat.get("houseNeed"),
                 "houseSkewPct": pat.get("houseSkewPct"),
+                "houseAwayPl": pat.get("houseAwayPl"),
+                "houseHomePl": pat.get("houseHomePl"),
+                "dogTeam": pat.get("dogTeam"),
+                "favTeam": pat.get("favTeam"),
+                "awayPings": pat.get("awayPings"),
+                "homePings": pat.get("homePings"),
+                "pre1hAway": pat.get("pre1hAway"),
+                "pre1hHome": pat.get("pre1hHome"),
+                "firstPing": pat.get("firstPing"),
                 "pingTotal": pat.get("pingTotal"),
                 "pingSide": pat.get("pingSide"),
                 "signal": pat.get("signal"),
@@ -215,10 +227,36 @@ def extract_text(interaction):
     return ""
 
 
-def build_system_instruction(learning):
-    if not isinstance(learning, dict):
-        return SYSTEM_INSTRUCTION
+def load_doctrine():
+    if not os.path.exists(DOCTRINE_PATH):
+        return {}
+    try:
+        with open(DOCTRINE_PATH, encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception as err:
+        print(f"[ai] failed to load doctrine: {err}", flush=True)
+        return {}
+
+
+def build_system_instruction(learning, doctrine=None):
     parts = [SYSTEM_INSTRUCTION]
+    if isinstance(doctrine, dict):
+        d_rules = doctrine.get("rules") or []
+        d_exs = doctrine.get("calibrationExamples") or []
+        if d_rules or d_exs:
+            d_lines = []
+            for idx, r in enumerate(d_rules, 1):
+                d_lines.append(f"  {idx}. [{r.get('scope','ALL')}/{r.get('weight','high')}] {r.get('rule','')}")
+            for ex in d_exs[:2]:
+                eo = ex.get("expectedOutput") or {}
+                d_lines.append(
+                    f"  CALIBRATION EXAMPLE ({ex.get('sport','')} {ex.get('matchup','')}): {ex.get('spot','')} "
+                    f"=> pick='{eo.get('pick','')}', confidence={eo.get('confidence','')}, "
+                    f"hunter='{eo.get('hunter','')}', skeptic='{eo.get('skeptic','')}', verdict='{eo.get('verdict','')}'"
+                )
+            parts.append("\nUSER DESK DOCTRINE (HIGHEST PRIORITY — ALWAYS FOLLOW):\n" + "\n".join(d_lines))
+    if not isinstance(learning, dict):
+        return "\n".join(parts)
     ai_rec = learning.get("aiRecord") or {}
     hs = learning.get("heatStats") or {}
     lines = []
@@ -299,8 +337,9 @@ def main():
     prev_ai = r2_get_json("ai.json") or {}
     prev_games = prev_ai.get("games") or {}
     learning = r2_get_json("learning.json") or {}
-    sys_instruction = build_system_instruction(learning)
-    print(f"[ai] loaded playbook: {len(learning.get('rules') or [])} rules, heatGraded={(learning.get('heatStats') or {}).get('total', 0)}", flush=True)
+    doctrine = load_doctrine()
+    sys_instruction = build_system_instruction(learning, doctrine)
+    print(f"[ai] doctrine={len(doctrine.get('rules') or [])} rules, playbook={len(learning.get('rules') or [])} rules, heatGraded={(learning.get('heatStats') or {}).get('total', 0)}, force={FORCE_REANALYZE}", flush=True)
 
     now_dt = datetime.now(timezone.utc)
     now_iso = now_dt.isoformat()
@@ -319,7 +358,7 @@ def main():
             continue
         pat = pat_map.get(key)
         fp = make_fingerprint(g, pat)
-        trigger = detect_trigger(g, prev_games.get(key), fp, now_ts)
+        trigger = "Doctrine update" if FORCE_REANALYZE else detect_trigger(g, prev_games.get(key), fp, now_ts)
         if trigger:
             to_run.append((g, pat, trigger, fp))
 
