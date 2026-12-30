@@ -484,6 +484,28 @@
     }
   }
 
+  function aiPickRole(game) {
+    const key = game && game.key;
+    const ai = key && heat.aiCache && heat.aiCache.games && heat.aiCache.games[key];
+    if (!ai) return null;
+    const side = String(ai.side || '').toLowerCase();
+    if (side !== 'away' && side !== 'home') return null;
+    const pat = heat.patternsCache && heat.patternsCache.games && heat.patternsCache.games[key];
+    if (pat && pat.favTeam && pat.awayTeam && pat.homeTeam) {
+      const favSide = pat.favTeam === pat.awayTeam ? 'away' : 'home';
+      return side === favSide ? 'FAV' : 'DOG';
+    }
+    const map = heat.maps.get(key);
+    if (map && map.fav && map.names) {
+      const favSide = (map.fav.side === 'away' || map.fav.name === map.names.away) ? 'away' : 'home';
+      return side === favSide ? 'FAV' : 'DOG';
+    }
+    const pick = String(ai.pick || '');
+    if (/\+\d/.test(pick)) return 'DOG';
+    if (/[-−]\d/.test(pick)) return 'FAV';
+    return null;
+  }
+
   function intelHtml(game) {
     const key = game && game.key;
     if (!key) return '';
@@ -518,7 +540,8 @@
 
     if (ai) {
       const side = String(ai.side || 'pass').toLowerCase();
-      const tone = side === 'pass' ? 'pass' : (pat && pat.lean === 'DOG' ? 'dog' : (pat && pat.lean === 'FAV' ? 'fav' : 'ai'));
+      const role = aiPickRole(game);
+      const tone = side === 'pass' ? 'pass' : (role === 'DOG' ? 'dog' : (role === 'FAV' ? 'fav' : 'ai'));
       const tStr = ai.updatedAt ? new Date(ai.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
       pills.push(`<span class="intel-pill ${tone} static"><small>AI ${esc(ai.confidence || '—')}/10</small><span>${esc(ai.pick || 'Pass')}</span></span>`);
       lines.push(`<div class="intel-role"><b>Hunter</b> ${esc(ai.hunter || '—')}</div>`);
@@ -3752,6 +3775,29 @@
         return Math.abs(gameClock(a) - now) - Math.abs(gameClock(b) - now);
       });
     }
+    if (heat.sort === 'aiDog' || heat.sort === 'aiFav') {
+      const want = heat.sort === 'aiFav' ? 'FAV' : 'DOG';
+      const aiScore = (game) => {
+        const ai = heat.aiCache && heat.aiCache.games && heat.aiCache.games[game.key];
+        if (!ai || aiPickRole(game) !== want) return -1;
+        return Number(ai.confidence) || 0;
+      };
+      return games.sort((a, b) => {
+        const done = finalsLast(a, b);
+        if (done) return done;
+        const sa = aiScore(a);
+        const sb = aiScore(b);
+        if (sb !== sa) return sb - sa;
+        const vol = ((heat.maps.get(b.key) || {}).dollars || 0) - ((heat.maps.get(a.key) || {}).dollars || 0);
+        if (vol) return vol;
+        const ra = heat.ratings.get(a.key);
+        const rb = heat.ratings.get(b.key);
+        const ha = ra && ra.heatSide === want && ra.heatScore != null ? ra.heatScore : -1;
+        const hb = rb && rb.heatSide === want && rb.heatScore != null ? rb.heatScore : -1;
+        if (hb !== ha) return hb - ha;
+        return Math.abs(gameClock(a) - now) - Math.abs(gameClock(b) - now);
+      });
+    }
     if (heat.sort === 'favPings' || heat.sort === 'dogPings') {
       const want = heat.sort === 'favPings' ? 'FAV' : 'DOG';
       const pingStat = (game) => {
@@ -3867,6 +3913,8 @@
     ['dogPings', 'Dog Pings'],
     ['fav', 'Fav Heat Map'],
     ['dog', 'Dog Heat Map'],
+    ['aiFav', 'AI Fav'],
+    ['aiDog', 'AI Dog'],
   ];
 
   function ensureSortButtons() {
