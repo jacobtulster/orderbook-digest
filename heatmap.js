@@ -2575,7 +2575,14 @@
         ? `Split evenly at <strong>${left.count}</strong> each`
         : `Leaning <strong>take ${esc(left.name)}</strong> · ${left.count} of ${board.total}`;
     const pre = board.cutoff == null ? '' : `<div class="sides pre-sides">${countSide(left, left && left.preCount > (right ? right.preCount : 0), true, board.locked)}${countSide(right, right && left && right.preCount > left.preCount, true, board.locked)}</div>`;
-    return `<div class="heat-counts"><div class="sides">${countSide(left, !tied, false, board.locked)}${countSide(right, false, false, board.locked)}</div>${pre}<div class="bar" aria-hidden="true"><span class="a" style="width:${leftPct}%"></span><span class="b" style="width:${rightPct}%"></span></div><p class="lean">${lean}</p></div>`;
+    const firstMs = board.first ? Date.parse(board.first.ts) : NaN;
+    const firstAt = Number.isFinite(firstMs)
+      ? new Date(firstMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+      : '';
+    const first = board.first
+      ? `<p class="first-take" title="${esc(new Date(board.first.ts).toLocaleString())}">First ping: <strong>take ${esc(board.first.take)}</strong>${firstAt ? ` · ${esc(firstAt)}` : ''}</p>`
+      : '';
+    return `<div class="heat-counts"><div class="sides">${countSide(left, !tied, false, board.locked)}${countSide(right, false, false, board.locked)}</div>${pre}<div class="bar" aria-hidden="true"><span class="a" style="width:${leftPct}%"></span><span class="b" style="width:${rightPct}%"></span></div><p class="lean">${lean}</p>${first}</div>`;
   }
 
   function tapeHtml(game) {
