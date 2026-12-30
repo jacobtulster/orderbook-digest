@@ -196,6 +196,21 @@ def normalize_pick_side(side, pick, pat):
     return s if s in ("away", "home") else "pass"
 
 
+def apply_ping_penalty(conf, norm_side, pat):
+    if norm_side not in ("away", "home") or not isinstance(pat, dict):
+        return conf
+    ap = int(pat.get("awayPings") or 0)
+    hp = int(pat.get("homePings") or 0)
+    pick_p = ap if norm_side == "away" else hp
+    opp_p = hp if norm_side == "away" else ap
+    if opp_p > pick_p:
+        gap = opp_p - pick_p
+        if gap >= 3 or (opp_p >= 2 and opp_p >= pick_p * 2):
+            return max(1, min(conf - 3, 4))
+        return max(1, min(conf - 2, 5))
+    return conf
+
+
 def build_prompt_batch(batch):
     items = []
     for g, pat, trigger in batch:
@@ -430,10 +445,12 @@ def main():
                 prev_pre = prev_entry.get("pregame") if isinstance(prev_entry.get("pregame"), dict) else None
                 pick_str = str(row.get("pick") or "Pass")
                 norm_side = normalize_pick_side(row.get("side"), pick_str, pat_obj)
+                raw_conf = int(max(1, min(10, int(row.get("confidence") or 5))))
+                final_conf = apply_ping_penalty(raw_conf, norm_side, pat_obj)
                 entry = {
                     "side": norm_side,
                     "pick": pick_str,
-                    "confidence": int(max(1, min(10, int(row.get("confidence") or 5)))),
+                    "confidence": final_conf,
                     "hunter": str(row.get("hunter") or ""),
                     "skeptic": str(row.get("skeptic") or ""),
                     "verdict": str(row.get("verdict") or ""),
