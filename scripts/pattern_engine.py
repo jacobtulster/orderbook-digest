@@ -237,13 +237,18 @@ def extract_line_info(kalshi_lines, exp):
     # Line move relative to FAV (positive => moved toward FAV / fav got more expensive)
     line_move_fav = 0.0
     line_move_cents = 0.0
-    if home_open is not None and home_now is not None:
+    if fav_side == "home" and ml.get("homeOpen") is not None and ml.get("homeNow") is not None:
+        line_move_cents = (float(ml["homeNow"]) - float(ml["homeOpen"])) * 100.0
+    elif fav_side == "away" and ml.get("awayOpen") is not None and ml.get("awayNow") is not None:
+        line_move_cents = (float(ml["awayNow"]) - float(ml["awayOpen"])) * 100.0
+    elif ml.get("homeOpen") is not None and ml.get("homeNow") is not None:
+        line_move_cents = -(float(ml["homeNow"]) - float(ml["homeOpen"])) * 100.0
+
+    if home_open is not None and home_now is not None and abs(float(home_now) - float(home_open)) > 1e-6:
         # home_now - home_open < 0 means home got stronger
         home_shift = -(float(home_now) - float(home_open))
         line_move_fav = home_shift if fav_side == "home" else -home_shift
-    elif ml.get("homeOpen") is not None and ml.get("homeNow") is not None:
-        home_c = (float(ml["homeNow"]) - float(ml["homeOpen"])) * 100.0
-        line_move_cents = home_c if fav_side == "home" else -home_c
+    elif abs(line_move_cents) > 1e-6:
         line_move_fav = line_move_cents / 4.0  # ~4c ML ~ 1 pt spread scaling
 
     if fav_side == "home":

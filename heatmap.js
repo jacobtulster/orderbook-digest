@@ -492,9 +492,9 @@
     const pick = String(ai.pick || '').trim();
     if (side === 'pass' || /^pass\b/i.test(pick)) return null;
 
-    // Priority 1: explicit spread/ML sign in pick text (e.g. "Fulham +1.0", "Michigan -24.5").
-    if (/(?:^|\s)\+\d/.test(pick)) return 'DOG';
-    if (/(?:^|\s)[-−]\d/.test(pick)) return 'FAV';
+    // Priority 1: explicit spread/ML sign in pick text (e.g. "Fulham +1.0", "Michigan -24.5"); ignore +0/-0 PK picks.
+    if (/(?:^|\s)\+(?!0(?:\.0+)?(?:\s|$))\d/.test(pick)) return 'DOG';
+    if (/(?:^|\s)[-−](?!0(?:\.0+)?(?:\s|$))\d/.test(pick)) return 'FAV';
 
     const pat = heat.patternsCache && heat.patternsCache.games && heat.patternsCache.games[key];
     const map = heat.maps.get(key);
@@ -2179,10 +2179,32 @@
   }
 
   function spreadMarketText(game, books, names) {
+    const lbl = spreadLabel(game);
+    if (lbl) {
+      if (/^(?:pick|pk)$/i.test(lbl)) return 'PK';
+      const zeroHit = String(lbl).match(/^(.*?)\s+(?:[+-]?0(?:\.0+)?|pk)$/i);
+      if (zeroHit) {
+        const team = zeroHit[1].trim();
+        return team ? `${pretty(team)} 0` : 'PK';
+      }
+    }
     const fav = spreadFavorite(game, names);
     if (fav && fav.line) return `${pretty(fav.name)} −${fav.line}`;
+    const row = cacheRow(game);
+    const klSp = row && row.kalshiLines && row.kalshiLines.spread;
+    if (klSp && Number.isFinite(klSp.homeNow) && klSp.homeNow === 0) {
+      if (soccerSport(game.sport)) {
+        const mlFav = favoriteOf(books, names);
+        return mlFav && mlFav.name ? `${pretty(mlFav.name)} 0` : 'PK';
+      }
+      return 'PK';
+    }
     const book = mainLine(books, 'spread');
     if (!book || !Number.isFinite(book.strike) || !names) return '';
+    if (soccerSport(game.sport)) {
+      const p = quotedYes(book);
+      if (p != null && p < 0.30) return bookMoneyline(books, names) || 'PK';
+    }
     const name = book.side === 'home' ? names.home : names.away;
     return `${pretty(name)} −${Math.abs(book.strike)}`;
   }
@@ -2384,22 +2406,34 @@
         let spreadPill = '';
         if (kl.spread && Number.isFinite(kl.spread.homeOpen) && Number.isFinite(kl.spread.homeNow)) {
           const s = kl.spread;
-          const homeFav = s.homeNow < 0 || (s.homeNow === 0 && s.homeOpen < 0);
-          const favLbl = homeFav ? homeLbl : awayLbl;
+          const isPk = s.homeNow === 0 && s.homeOpen === 0;
+          const homeFav = isPk
+            ? favSide === 'home'
+            : (s.homeNow < 0 || (s.homeNow === 0 && s.homeOpen < 0));
+          const favLbl = isPk
+            ? (favSide === 'home' ? homeLbl : (favSide === 'away' ? awayLbl : ''))
+            : (homeFav ? homeLbl : awayLbl);
           const open = homeFav ? s.homeOpen : -s.homeOpen;
           const now = homeFav ? s.homeNow : -s.homeNow;
           const d = Math.round((now - open) * 10) / 10;
           const toward = d < 0 ? (homeFav ? 'home' : 'away') : (homeFav ? 'away' : 'home');
-          const valHtml = d === 0
-            ? `${esc(favLbl)} ${lmLine(now)}`
-            : `${esc(favLbl)} ${lmLine(open)}<span class="arrow">→</span><span class="now">${lmLine(now)}</span>`;
+          const valHtml = isPk
+            ? `${favLbl ? `${esc(favLbl)} ` : ''}PK`
+            : (d === 0
+              ? `${esc(favLbl)} ${lmLine(now)}`
+              : `${esc(favLbl)} ${lmLine(open)}<span class="arrow">→</span><span class="now">${lmLine(now)}</span>`);
           let deltaHtml = '';
           let hasMainMove = false;
           if (d < 0) {
             deltaHtml = `<b class="mv${hot(toward)}">−${fmtLineNum(Math.abs(d))} fav</b>`;
           } else if (d > 0) {
             deltaHtml = `<b class="mv${hot(toward)}">+${fmtLineNum(d)} dog</b>`;
-          } else if (Number.isFinite(s.mainOpenProb) && Number.isFinite(s.mainNowProb)) {
+          } else if (
+            Number.isFinite(s.mainOpenProb)
+            && Number.isFinite(s.mainNowProb)
+            && Number.isFinite(s.mainStrike)
+            && Math.abs(s.mainStrike - Math.abs(now)) <= 0.5
+          ) {
             const mo = americanIntFromProb(s.mainOpenProb);
             const mn = americanIntFromProb(s.mainNowProb);
             if (mo !== mn) {

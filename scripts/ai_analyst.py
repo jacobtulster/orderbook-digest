@@ -5,12 +5,16 @@ import gzip
 import json
 import os
 import re
+import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+
+sys.path.insert(0, os.path.dirname(__file__))
+from pattern_engine import group_pings, halves, load_live_pings, match_pings_for_game
 
 HEAT_API_URL = os.environ.get("HEAT_API_URL", "").strip().rstrip("/")
 HEAT_WRITE_TOKEN = os.environ.get("HEAT_WRITE_TOKEN", "").strip()
@@ -133,6 +137,103 @@ def time_bucket(game):
     return ">6h"
 
 
+def prob_to_american(p):
+    if p is None:
+        return None
+    try:
+        v = float(p)
+    except (TypeError, ValueError):
+        return None
+    if v <= 0 or v >= 1:
+        return None
+    v = max(0.02, min(0.98, v))
+    odds = -round((100.0 * v) / (1.0 - v)) if v >= 0.5 else round((100.0 * (1.0 - v)) / v)
+    return f"+{odds}" if odds > 0 else str(odds)
+
+
+def overlay_live_pings(game, pat, ping_groups):
+    eff = dict(pat) if isinstance(pat, dict) else {}
+    away_t, home_t = halves(game.get("matchup") or "")
+    if not eff.get("awayTeam") and away_t:
+        eff["awayTeam"] = away_t
+    if not eff.get("homeTeam") and home_t:
+        eff["homeTeam"] = home_t
+    if not ping_groups:
+        return eff if eff else None
+    ap, hp, pre_a, pre_h, first_ping = match_pings_for_game(game, ping_groups)
+    eff["awayPings"] = int(ap)
+    eff["homePings"] = int(hp)
+    eff["pre1hAway"] = int(pre_a)
+    eff["pre1hHome"] = int(pre_h)
+    eff["firstPing"] = first_ping
+    total = int(ap) + int(hp)
+    eff["pingTotal"] = total
+
+    fav_side = None
+    if eff.get("favTeam") and eff.get("awayTeam") and eff.get("homeTeam"):
+        if eff["favTeam"] == eff["awayTeam"]:
+            fav_side = "away"
+        elif eff["favTeam"] == eff["homeTeam"]:
+            fav_side = "home"
+    if not fav_side:
+        kl = game.get("kalshiLines") or {}
+        sp = kl.get("spread") or {}
+        ml = kl.get("ml") or {}
+        if sp.get("homeNow") is not None and float(sp["homeNow"]) != 0:
+            fav_side = "home" if float(sp["homeNow"]) < 0 else "away"
+        elif ml.get("homeNow") is not None and ml.get("awayNow") is not None:
+            fav_side = "home" if float(ml["homeNow"]) >= float(ml["awayNow"]) else "away"
+        else:
+            fav_side = "home"
+
+    fav_p = int(ap) if fav_side == "away" else int(hp)
+    dog_p = int(hp) if fav_side == "away" else int(ap)
+    if total == 0:
+        eff["pingSide"] = "NONE"
+    elif fav_p > dog_p:
+        eff["pingSide"] = "FAV"
+    elif dog_p > fav_p:
+        eff["pingSide"] = "DOG"
+    else:
+        eff["pingSide"] = "SPLIT"
+    return eff
+
+
+def build_line_move_summary(game, pat):
+    kl = game.get("kalshiLines") or {}
+    sp = kl.get("spread") or {}
+    ml = kl.get("ml") or {}
+    away_t = (pat or {}).get("awayTeam") or halves(game.get("matchup") or "")[0] or "Away"
+    home_t = (pat or {}).get("homeTeam") or halves(game.get("matchup") or "")[1] or "Home"
+    parts = []
+    ho, hn = sp.get("homeOpen"), sp.get("homeNow")
+    if ho is not None and hn is not None:
+        ho_f, hn_f = float(ho), float(hn)
+        if ho_f == 0 and hn_f == 0:
+            parts.append("Spread PK (0)")
+        else:
+            diff = round(hn_f - ho_f, 1)
+            toward = home_t if diff < 0 else (away_t if diff > 0 else "flat")
+            if diff == 0:
+                parts.append(f"Spread {home_t} {hn_f:+g} (flat)")
+            else:
+                parts.append(f"Spread {home_t} {ho_f:+g}→{hn_f:+g} ({diff:+g}pt toward {toward})")
+    ml_parts = []
+    for label, ok, nk in ((home_t, "homeOpen", "homeNow"), (away_t, "awayOpen", "awayNow")):
+        op, np_ = ml.get(ok), ml.get(nk)
+        if op is not None and np_ is not None:
+            o_am, n_am = prob_to_american(op), prob_to_american(np_)
+            dp = round((float(np_) - float(op)) * 100.0, 1)
+            if abs(dp) >= 0.5:
+                dir_txt = f"toward {label}" if dp > 0 else f"against {label}"
+                ml_parts.append(f"{label} ML {o_am}→{n_am} ({dp:+.1f}% prob {dir_txt})")
+            else:
+                ml_parts.append(f"{label} ML {n_am} (flat)")
+    if ml_parts:
+        parts.append("; ".join(ml_parts))
+    return " · ".join(parts) if parts else "No line movement data"
+
+
 def make_fingerprint(game, pat):
     kl = game.get("kalshiLines") or {}
     sp = kl.get("spread") or {}
@@ -141,6 +242,7 @@ def make_fingerprint(game, pat):
         "bucket": time_bucket(game),
         "spreadNow": sp.get("homeNow"),
         "mlHomeNow": ml.get("homeNow"),
+        "mlAwayNow": ml.get("awayNow"),
         "pingTotal": int((pat or {}).get("pingTotal") or 0),
         "pingSide": str((pat or {}).get("pingSide") or "NONE"),
         "houseSkewPct": float((pat or {}).get("houseSkewPct") or 0.0),
@@ -151,25 +253,33 @@ def make_fingerprint(game, pat):
 def detect_trigger(game, prev_entry, fp, now_ts):
     if not prev_entry:
         return "Initial scan"
+    pfp = prev_entry.get("fp") or {}
+    dp = abs(fp["pingTotal"] - int(pfp.get("pingTotal") or 0))
+    ping_changed = (dp >= 2) or (fp["pingSide"] != pfp.get("pingSide") and fp["pingTotal"] > 0)
     prev_at = prev_entry.get("updatedAt") or ""
     try:
         age = now_ts - datetime.fromisoformat(prev_at.replace("Z", "+00:00")).timestamp()
     except Exception:
         age = COOLDOWN_SEC + 1
-    if age < COOLDOWN_SEC:
+    cooldown = 180 if ping_changed else COOLDOWN_SEC
+    if age < cooldown:
         return None
-    pfp = prev_entry.get("fp") or {}
     reasons = []
     if fp["bucket"] != pfp.get("bucket"):
         reasons.append(f"window→{fp['bucket']}")
     if fp["spreadNow"] is not None and pfp.get("spreadNow") is not None:
         if abs(float(fp["spreadNow"]) - float(pfp["spreadNow"])) >= 0.5:
             reasons.append(f"spread {pfp['spreadNow']}→{fp['spreadNow']}")
-    elif fp["mlHomeNow"] is not None and pfp.get("mlHomeNow") is not None:
-        if abs(float(fp["mlHomeNow"]) - float(pfp["mlHomeNow"])) >= 0.03:
-            reasons.append("ML move ≥3c")
-    dp = abs(fp["pingTotal"] - int(pfp.get("pingTotal") or 0))
-    if dp >= 2 or (fp["pingSide"] != pfp.get("pingSide") and fp["pingTotal"] > 0):
+    ml_moved = False
+    if fp["mlHomeNow"] is not None and pfp.get("mlHomeNow") is not None:
+        if abs(float(fp["mlHomeNow"]) - float(pfp["mlHomeNow"])) >= 0.025:
+            ml_moved = True
+    if fp["mlAwayNow"] is not None and pfp.get("mlAwayNow") is not None:
+        if abs(float(fp["mlAwayNow"]) - float(pfp["mlAwayNow"])) >= 0.025:
+            ml_moved = True
+    if ml_moved:
+        reasons.append("ML move ≥2.5c")
+    if ping_changed:
         reasons.append(f"pings {pfp.get('pingTotal', 0)}→{fp['pingTotal']}")
     if abs(fp["houseSkewPct"] - float(pfp.get("houseSkewPct") or 0.0)) >= 0.05:
         reasons.append("skew shift")
@@ -244,7 +354,19 @@ def build_prompt_batch(batch):
             "window": time_bucket(g),
             "trigger": trigger,
             "spreadHome": {"open": sp.get("homeOpen"), "now": sp.get("homeNow")},
-            "mlHome": {"open": ml.get("homeOpen"), "now": ml.get("homeNow")},
+            "mlAway": {
+                "open": ml.get("awayOpen"),
+                "now": ml.get("awayNow"),
+                "openAmerican": prob_to_american(ml.get("awayOpen")),
+                "nowAmerican": prob_to_american(ml.get("awayNow")),
+            },
+            "mlHome": {
+                "open": ml.get("homeOpen"),
+                "now": ml.get("homeNow"),
+                "openAmerican": prob_to_american(ml.get("homeOpen")),
+                "nowAmerican": prob_to_american(ml.get("homeNow")),
+            },
+            "lineMoveSummary": build_line_move_summary(g, pat),
             "total": {"open": tot.get("openLine"), "now": tot.get("nowLine")},
             "pattern": {
                 "archetype": pat.get("archetype"),
@@ -405,9 +527,10 @@ def main():
     prev_ai = r2_get_json("ai.json") or {}
     prev_games = prev_ai.get("games") or {}
     learning = r2_get_json("learning.json") or {}
+    ping_groups = group_pings(load_live_pings())
     doctrine = load_doctrine()
     sys_instruction = build_system_instruction(learning, doctrine)
-    print(f"[ai] doctrine={len(doctrine.get('rules') or [])} rules, playbook={len(learning.get('rules') or [])} rules, heatGraded={(learning.get('heatStats') or {}).get('total', 0)}, force={FORCE_REANALYZE}", flush=True)
+    print(f"[ai] doctrine={len(doctrine.get('rules') or [])} rules, playbook={len(learning.get('rules') or [])} rules, heatGraded={(learning.get('heatStats') or {}).get('total', 0)}, livePingGroups={len(ping_groups)}, force={FORCE_REANALYZE}", flush=True)
 
     now_dt = datetime.now(timezone.utc)
     now_iso = now_dt.isoformat()
@@ -455,7 +578,7 @@ def main():
                     merged.pop(key, None)
                     repaired += 1
             continue
-        pat = pat_map.get(key)
+        pat = overlay_live_pings(g, pat_map.get(key), ping_groups)
         fp = make_fingerprint(g, pat)
         trigger = "Doctrine update" if FORCE_REANALYZE else detect_trigger(g, prev_games.get(key), fp, now_ts)
         if trigger:
