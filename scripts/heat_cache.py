@@ -4,6 +4,7 @@ from __future__ import annotations
 import gc
 import gzip
 import json
+import math
 import os
 import re
 import sys
@@ -479,14 +480,20 @@ def keep_live(previous, current):
     next_rank = STATE_RANK.get((current or {}).get("state"), -1)
     if previous and prev_rank > next_rank:
         return previous
-    if previous and current and prev_rank == next_rank and live_points(previous) > live_points(current):
-        return previous
+    if previous and current and prev_rank == next_rank:
+        if previous.get("away") is None and current.get("away") is not None:
+            return current
+        if previous.get("away") is not None and current.get("away") is None:
+            return previous
+        if live_points(previous) > live_points(current):
+            return previous
     return current or previous
 
 
 def apply_live(row, boards, previous=None, fallback_live=None):
     current = match_live(row, boards) or fallback_live
-    live = keep_live((previous or {}).get("live") or row.get("live"), current)
+    base = keep_live((previous or {}).get("live"), row.get("live"))
+    live = keep_live(base, current)
     if live:
         row["live"] = live
         if live.get("startMs"):
@@ -1465,6 +1472,90 @@ def build_kalshi_lines(game, raw_by_kind, names, prev_lines=None, market_workers
     return out
 
 
+def kalshi_settled_score(raw_by_kind, names, start_ms=None):
+    settled_states = {"closed", "settled", "finalized", "determined"}
+    ml_markets = (raw_by_kind or {}).get("ml") or []
+    if not ml_markets:
+        return None
+    statuses = {str((m or {}).get("status") or "").lower() for m in ml_markets if m}
+    if not statuses or not statuses.issubset(settled_states):
+        return None
+    winner = None
+    for m in ml_markets:
+        if str((m or {}).get("result") or "").lower() == "yes":
+            meta = parse_kalshi("ml", m, names)
+            if meta.get("side") in ("home", "away", "tie"):
+                winner = meta["side"]
+                break
+    if not winner:
+        return None
+
+    tot_res = {}
+    for m in (raw_by_kind or {}).get("total") or []:
+        res = str((m or {}).get("result") or "").lower()
+        if res not in ("yes", "no"):
+            continue
+        meta = parse_kalshi("total", m, names)
+        st = meta.get("strike")
+        if st is None:
+            continue
+        try:
+            k = int(math.floor(float(st)) + 1)
+        except (TypeError, ValueError):
+            continue
+        tot_res[k] = (res == "yes")
+    total = None
+    if tot_res.get(1) is False:
+        total = 0
+    else:
+        yes_ks = [k for k, v in tot_res.items() if v]
+        if yes_ks:
+            cand = max(yes_ks)
+            if tot_res.get(cand + 1) is False:
+                total = cand
+
+    margin = None
+    if winner == "tie":
+        margin = 0
+    else:
+        sp_res = {}
+        for m in (raw_by_kind or {}).get("spread") or []:
+            res = str((m or {}).get("result") or "").lower()
+            if res not in ("yes", "no"):
+                continue
+            meta = parse_kalshi("spread", m, names)
+            if meta.get("side") != winner or meta.get("strike") is None:
+                continue
+            try:
+                m_req = int(math.floor(float(meta["strike"])) + 1)
+            except (TypeError, ValueError):
+                continue
+            sp_res[m_req] = (res == "yes")
+        if sp_res.get(2) is False:
+            margin = 1
+        else:
+            yes_ms = [k for k, v in sp_res.items() if v]
+            if yes_ms:
+                cand = max(yes_ms)
+                if sp_res.get(cand + 1) is False:
+                    margin = cand
+
+    live = {"state": "post", "detail": "Final", "synthetic": True}
+    if start_ms:
+        live["startMs"] = start_ms
+    if total is not None and margin is not None and total >= margin >= 0 and (total + margin) % 2 == 0:
+        if winner == "tie":
+            live["away"], live["home"] = total // 2, total // 2
+        else:
+            win_g = (total + margin) // 2
+            lose_g = (total - margin) // 2
+            if winner == "home":
+                live["away"], live["home"] = lose_g, win_g
+            else:
+                live["away"], live["home"] = win_g, lose_g
+    return live
+
+
 def kalshi_books(game, market_workers=3, started=False):
     names = halves(game["matchup"])
     books = []
@@ -1523,6 +1614,9 @@ def kalshi_books(game, market_workers=3, started=False):
                 for book in pool.map(pull, jobs):
                     if book:
                         books.append(book)
+    settled_live = kalshi_settled_score(raw_by_kind, names, start_ms=game.get("startMs"))
+    if settled_live:
+        game["kalshiLive"] = keep_live(game.get("kalshiLive"), settled_live)
     with _lock:
         _game_books[game["key"]] = [book["ticker"] for book in books]
         prev_lines = _game_lines.get(game["key"])
@@ -2130,7 +2224,7 @@ def cycle(batch=False, game_workers=4, quiet=False):
         game["startMs"] = row.get("startMs") or game.get("startMs")
         started = game_started(row)
         prev_lines = prev.get("kalshiLines") if isinstance(prev.get("kalshiLines"), dict) else None
-        if (row.get("live") or {}).get("state") == "post" and prev.get("books"):
+        if (row.get("live") or {}).get("state") == "post" and prev.get("books") and not ((row.get("live") or {}).get("synthetic") and (row.get("live") or {}).get("away") is None):
             row["books"] = [
                 book for book in prev["books"]
                 if book.get("source") != "Polymarket" or poly_book_fits(game, book.get("label") or "", book.get("slug"))
@@ -2146,6 +2240,9 @@ def cycle(batch=False, game_workers=4, quiet=False):
             books.extend(kalshi_books(game, market_workers=market_workers, started=started))
         except Exception:
             pass
+        if game.get("kalshiLive"):
+            with _lock:
+                kalshi_live_map[game["key"]] = keep_live(kalshi_live_map.get(game["key"]), game["kalshiLive"])
         try:
             books.extend(poly_books(game, market_workers=market_workers))
         except Exception:
