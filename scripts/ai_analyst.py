@@ -32,6 +32,7 @@ SYSTEM_INSTRUCTION = (
     "- skeptic: 1 punchy sentence identifying the biggest risk (especially line movement against the dog, trap, or thin book).\n"
     "- verdict: 1 punchy sentence final call synthesizing both (take side or Pass).\n"
     "Be decisive when Pings AND Heat Map strongly align on the same side (7-10/10 confidence per doctrine). "
+    "Signal priority order: #1 Orderbook Pings > #2 Open-to-Close Line Movement > #3 Heat Map exposure. "
     "Pass only when books are thin/balanced, signals conflict without clear dominance, or proven large-sample data is negative."
 )
 

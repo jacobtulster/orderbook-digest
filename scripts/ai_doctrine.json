@@ -3,6 +3,12 @@
   "updatedAt": "2026-12-30",
   "rules": [
     {
+      "id": "signal_priority_hierarchy",
+      "scope": "ALL",
+      "weight": "high",
+      "rule": "STRICT SIGNAL PRIORITY ORDER: (1) Orderbook Pings (most important — dominant ping count, 1hr-before pings, First Ping) > (2) Open-to-Close Line Movement (second most important — moving toward FAV for favorites, moving toward DOG or frozen for underdogs) > (3) Heat Map / Book Exposure (third — house skew & Book's Best/Worst P/L). Always weight Hunter, Skeptic, Verdict, and confidence in this exact order: #1 Pings > #2 Line Movement > #3 Heat Map."
+    },
+    {
       "id": "perfect_10_trifecta",
       "scope": "ALL",
       "weight": "high",
