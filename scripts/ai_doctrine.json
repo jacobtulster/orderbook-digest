@@ -51,6 +51,12 @@
       "rule": "Strong 1-hour-before ping dominance (e.g. 5-1 or better) and a matching First Ping reinforce conviction on that side."
     },
     {
+      "id": "ping_volume_and_timing",
+      "scope": "ALL",
+      "weight": "high",
+      "rule": "PING VOLUME & TIMING CALIBRATION: 1–2 total pings (e.g. 1-0 or 2-0) is only a TINY boost—never describe 1–2 pings as 'strong dominance'. Real ping dominance starts at 3+ net ping lead (e.g. 3-0, 4-1, 5-1, 7-3). Also weight 1hr-before pings (`pre1h`) more heavily than pings that only arrived inside the final hour (`1hr before = 0`). When a side has only 1–2 pings (especially 0 in 1hr-before), a flat/unmoved spread, and a mediocre or opposing heat map, rate it around 5/10 (NOT 7–8/10)."
+    },
+    {
       "id": "pass_discipline",
       "scope": "ALL",
       "weight": "med",
@@ -80,6 +86,18 @@
         "hunter": "Spread (-2.5 to -3) and ML (-125 to -141) both moved toward Oakland alongside a clean 56% favorite heat map and 60% k-NN analog rate.",
         "skeptic": "Pings are neutral (0-0) and early NCAAB handle is light ($1.9K), so watch for pregame ping confirmation.",
         "verdict": "Strong favorite lean on Oakland -3 (8/10) — aligned line movement and clean favorite heat map with zero opposing pings."
+      }
+    },
+    {
+      "matchup": "Chattanooga Mocs vs Western Carolina Catamounts",
+      "sport": "NCAAB",
+      "spot": "Pregame NCAAB; spread flat WCU -2.5 (good for dog, ML UTC +144 -> +141); only 2-0 pings on Chattanooga and 0-0 in 1hr-before (both pings arrived inside the final hour only); mediocre/opposing heat map (House wants FAV 29% skew on $52K, book loses -$13K on Chattanooga win); k-NN 13-12 (52%).",
+      "expectedOutput": {
+        "pick": "Chattanooga +2.5",
+        "confidence": 5,
+        "hunter": "Chattanooga gets a modest edge from 2-0 pings, first ping, and a flat -2.5 spread.",
+        "skeptic": "Both pings arrived only inside the final hour (0-0 in 1hr-before) and the heat map is mediocre/opposing (29% FAV skew).",
+        "verdict": "Mild lean on Chattanooga +2.5 (5/10) — flat spread and tiny last-hour ping edge are tempered by a mediocre opposing heat map."
       }
     }
   ]

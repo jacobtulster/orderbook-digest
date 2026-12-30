@@ -220,17 +220,29 @@ def build_pings_summary(game, pat):
     away_role = "AWAY/FAV" if fav_t == away_t else ("AWAY/DOG" if dog_t == away_t else "AWAY")
     home_role = "HOME/FAV" if fav_t == home_t else ("HOME/DOG" if dog_t == home_t else "HOME")
     base = f"{home_t} ({home_role}): {hp} pings vs {away_t} ({away_role}): {ap} pings"
-    if hp > ap:
-        verdict = f"PINGS {'STRONGLY ' if (hp - ap >= 3 or (hp >= 2 and hp >= ap * 2)) else ''}FAVOR {home_t} ({hp}-{ap})"
-    elif ap > hp:
-        verdict = f"PINGS {'STRONGLY ' if (ap - hp >= 3 or (ap >= 2 and ap >= hp * 2)) else ''}FAVOR {away_t} ({ap}-{hp})"
-    else:
+    gap = abs(hp - ap)
+    win_p = max(hp, ap)
+    lose_p = min(hp, ap)
+    win_team = home_t if hp > ap else away_t
+    if hp == ap:
         verdict = f"SPLIT PINGS ({hp}-{ap})"
+    elif gap >= 4 or (win_p >= 5 and win_p >= lose_p * 2):
+        verdict = f"PINGS STRONGLY FAVOR {win_team} ({win_p}-{lose_p})"
+    elif gap == 3:
+        verdict = f"PINGS FAVOR {win_team} ({win_p}-{lose_p})"
+    else:
+        verdict = f"SMALL PING LEAN to {win_team} ({win_p}-{lose_p} — tiny boost only)"
+    pre_a = int((pat or {}).get("pre1hAway") or 0)
+    pre_h = int((pat or {}).get("pre1hHome") or 0)
+    if pre_a + pre_h > 0:
+        pre_txt = f"; 1hr-before pings: {home_t} {pre_h} - {away_t} {pre_a}"
+    else:
+        pre_txt = "; 1hr-before pings: 0-0 (last-hour only — smaller weight)"
     fp = (pat or {}).get("firstPing")
     fp_txt = ""
     if isinstance(fp, dict) and fp.get("take"):
         fp_txt = f"; First Ping: {fp['take']}"
-    return f"{base} — {verdict}{fp_txt}"
+    return f"{base} — {verdict}{pre_txt}{fp_txt}"
 
 
 def build_line_move_summary(game, pat):
@@ -372,6 +384,55 @@ def apply_ping_penalty(conf, norm_side, pat):
     return conf
 
 
+def apply_confidence_guardrails(conf, norm_side, pat, game):
+    if norm_side not in ("away", "home") or not isinstance(pat, dict):
+        return conf
+    conf = apply_ping_penalty(conf, norm_side, pat)
+    ap = int(pat.get("awayPings") or 0)
+    hp = int(pat.get("homePings") or 0)
+    pick_p = ap if norm_side == "away" else hp
+    opp_p = hp if norm_side == "away" else ap
+    pre_pick = int(pat.get("pre1hAway") or 0) if norm_side == "away" else int(pat.get("pre1hHome") or 0)
+
+    if 1 <= pick_p <= 2 and opp_p == 0:
+        away_t = pat.get("awayTeam") or ""
+        home_t = pat.get("homeTeam") or ""
+        fav_t = pat.get("favTeam") or ""
+        dog_t = pat.get("dogTeam") or ""
+        pick_team = away_t if norm_side == "away" else home_t
+        if fav_t and pick_team == fav_t:
+            pick_role = "FAV"
+        elif dog_t and pick_team == dog_t:
+            pick_role = "DOG"
+        else:
+            pick_role = ""
+        house_need = str(pat.get("houseNeed") or "").upper()
+        skew = abs(float(pat.get("houseSkewPct") or 0.0))
+        heat_opposes = bool(house_need in ("DOG", "FAV") and pick_role in ("DOG", "FAV") and house_need != pick_role and skew >= 0.15)
+        heat_mediocre = skew < 0.15
+
+        strong_line_move = False
+        kl = (game or {}).get("kalshiLines") or {}
+        sp = kl.get("spread") or {}
+        ml = kl.get("ml") or {}
+        if sp.get("homeOpen") is not None and sp.get("homeNow") is not None:
+            diff = float(sp["homeNow"]) - float(sp["homeOpen"])
+            if (norm_side == "home" and diff <= -0.5) or (norm_side == "away" and diff >= 0.5):
+                strong_line_move = True
+        if not strong_line_move:
+            ok, nk = ("homeOpen", "homeNow") if norm_side == "home" else ("awayOpen", "awayNow")
+            if ml.get(ok) is not None and ml.get(nk) is not None:
+                if (float(ml[nk]) - float(ml[ok])) >= 0.03:
+                    strong_line_move = True
+
+        if (heat_opposes or heat_mediocre) and not strong_line_move:
+            if pre_pick == 0 and heat_opposes:
+                conf = min(conf, 5)
+            else:
+                conf = min(conf, 6)
+    return max(1, min(10, int(conf)))
+
+
 def build_prompt_batch(batch):
     items = []
     for g, pat, trigger in batch:
@@ -471,7 +532,7 @@ def build_system_instruction(learning, doctrine=None):
             d_lines = []
             for idx, r in enumerate(d_rules, 1):
                 d_lines.append(f"  {idx}. [{r.get('scope','ALL')}/{r.get('weight','high')}] {r.get('rule','')}")
-            for ex in d_exs[:3]:
+            for ex in d_exs[:5]:
                 eo = ex.get("expectedOutput") or {}
                 d_lines.append(
                     f"  CALIBRATION EXAMPLE ({ex.get('sport','')} {ex.get('matchup','')}): {ex.get('spot','')} "
@@ -664,7 +725,7 @@ def main():
                 pick_str = str(row.get("pick") or "Pass")
                 norm_side = normalize_pick_side(row.get("side"), pick_str, pat_obj)
                 raw_conf = int(max(1, min(10, int(row.get("confidence") or 5))))
-                final_conf = apply_ping_penalty(raw_conf, norm_side, pat_obj)
+                final_conf = apply_confidence_guardrails(raw_conf, norm_side, pat_obj, g_obj)
                 entry = {
                     "side": norm_side,
                     "pick": pick_str,
