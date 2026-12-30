@@ -489,20 +489,44 @@
     const ai = key && heat.aiCache && heat.aiCache.games && heat.aiCache.games[key];
     if (!ai) return null;
     const side = String(ai.side || '').toLowerCase();
-    if (side !== 'away' && side !== 'home') return null;
+    const pick = String(ai.pick || '').trim();
+    if (side === 'pass' || /^pass\b/i.test(pick)) return null;
+
+    // Priority 1: explicit spread/ML sign in pick text (e.g. "Fulham +1.0", "Michigan -24.5").
+    if (/(?:^|\s)\+\d/.test(pick)) return 'DOG';
+    if (/(?:^|\s)[-−]\d/.test(pick)) return 'FAV';
+
     const pat = heat.patternsCache && heat.patternsCache.games && heat.patternsCache.games[key];
+    const map = heat.maps.get(key);
+    const pickLow = pick.toLowerCase();
+    const matchesTeam = (name) => {
+      const clean = String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      if (!clean) return false;
+      if (pickLow.includes(clean)) return true;
+      const toks = clean.split(' ').filter((w) => w.length >= 3 && !/^(fc|afc|cf|sc|the|city|united)$/.test(w));
+      return toks.length > 0 && toks.some((w) => pickLow.includes(w));
+    };
+
+    // Priority 2: team name in pick vs dogTeam/favTeam (protects against swapped away/home side).
+    const dogTeam = (pat && pat.dogTeam) || (map && map.fav && map.fav.dog) || '';
+    const favTeam = (pat && pat.favTeam) || (map && map.fav && map.fav.name) || '';
+    const hitDog = matchesTeam(dogTeam);
+    const hitFav = matchesTeam(favTeam);
+    if (hitDog && !hitFav) return 'DOG';
+    if (hitFav && !hitDog) return 'FAV';
+
+    // Priority 3: explicit role or side field fallback.
+    const role = String(ai.role || '').toUpperCase();
+    if (role === 'DOG' || role === 'FAV') return role;
+    if (side !== 'away' && side !== 'home') return null;
     if (pat && pat.favTeam && pat.awayTeam && pat.homeTeam) {
       const favSide = pat.favTeam === pat.awayTeam ? 'away' : 'home';
       return side === favSide ? 'FAV' : 'DOG';
     }
-    const map = heat.maps.get(key);
     if (map && map.fav && map.names) {
       const favSide = (map.fav.side === 'away' || map.fav.name === map.names.away) ? 'away' : 'home';
       return side === favSide ? 'FAV' : 'DOG';
     }
-    const pick = String(ai.pick || '');
-    if (/\+\d/.test(pick)) return 'DOG';
-    if (/[-−]\d/.test(pick)) return 'FAV';
     return null;
   }
 

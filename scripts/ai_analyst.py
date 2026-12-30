@@ -163,6 +163,39 @@ def detect_trigger(game, prev_entry, fp, now_ts):
     return " · ".join(reasons) if reasons else None
 
 
+def _team_in_pick(pick_low, name):
+    clean = re.sub(r"[^a-z0-9]+", " ", str(name or "").lower()).strip()
+    if not clean:
+        return False
+    if clean in pick_low:
+        return True
+    toks = [w for w in clean.split() if len(w) >= 3 and w not in ("fc", "afc", "cf", "sc", "the", "city", "united")]
+    return bool(toks and any(w in pick_low for w in toks))
+
+
+def normalize_pick_side(side, pick, pat):
+    s = str(side or "pass").lower().strip()
+    p = str(pick or "").strip()
+    if s == "pass" or re.match(r"^pass\b", p, re.I):
+        return "pass"
+    p_low = re.sub(r"[^a-z0-9+\-−. ]+", " ", p.lower())
+    away = (pat or {}).get("awayTeam") or ""
+    home = (pat or {}).get("homeTeam") or ""
+    hit_a = _team_in_pick(p_low, away)
+    hit_h = _team_in_pick(p_low, home)
+    if hit_a and not hit_h:
+        return "away"
+    if hit_h and not hit_a:
+        return "home"
+    dog_team = (pat or {}).get("dogTeam") or ""
+    fav_team = (pat or {}).get("favTeam") or ""
+    if re.search(r"(?:^|\s)\+\d", p) and dog_team:
+        return "away" if dog_team == away else "home"
+    if re.search(r"(?:^|\s)[-−]\d", p) and fav_team:
+        return "away" if fav_team == away else "home"
+    return s if s in ("away", "home") else "pass"
+
+
 def build_prompt_batch(batch):
     items = []
     for g, pat, trigger in batch:
@@ -174,6 +207,8 @@ def build_prompt_batch(batch):
             "key": g["key"],
             "sport": g.get("sport"),
             "matchup": g.get("matchup"),
+            "awayTeam": (pat or {}).get("awayTeam"),
+            "homeTeam": (pat or {}).get("homeTeam"),
             "status": (g.get("live") or {}).get("state") or "pre",
             "window": time_bucket(g),
             "trigger": trigger,
@@ -393,9 +428,11 @@ def main():
                 state = (g_obj.get("live") or {}).get("state") or "pre"
                 prev_entry = prev_games.get(k) or {}
                 prev_pre = prev_entry.get("pregame") if isinstance(prev_entry.get("pregame"), dict) else None
+                pick_str = str(row.get("pick") or "Pass")
+                norm_side = normalize_pick_side(row.get("side"), pick_str, pat_obj)
                 entry = {
-                    "side": str(row.get("side") or "pass"),
-                    "pick": str(row.get("pick") or "Pass"),
+                    "side": norm_side,
+                    "pick": pick_str,
                     "confidence": int(max(1, min(10, int(row.get("confidence") or 5)))),
                     "hunter": str(row.get("hunter") or ""),
                     "skeptic": str(row.get("skeptic") or ""),
