@@ -566,12 +566,16 @@
       const side = String(ai.side || 'pass').toLowerCase();
       const role = aiPickRole(game);
       const tone = side === 'pass' ? 'pass' : (role === 'DOG' ? 'dog' : (role === 'FAV' ? 'fav' : 'ai'));
-      const tStr = ai.updatedAt ? new Date(ai.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+      const map = heat.maps.get(key);
+      const isLocked = !!(ai.frozen || gameStarted(game) || (map && map.live && map.live.state && map.live.state !== 'pre'));
+      const stampTs = (isLocked && ai.pregame && ai.pregame.capturedAt) || ai.updatedAt;
+      const tStr = stampTs ? new Date(stampTs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+      const stampLabel = isLocked ? 'Pregame locked' : (ai.trigger || 'Update');
       pills.push(`<span class="intel-pill ${tone} static"><small>AI ${esc(ai.confidence || '—')}/10</small><span>${esc(ai.pick || 'Pass')}</span></span>`);
       lines.push(`<div class="intel-role"><b>Hunter</b> ${esc(ai.hunter || '—')}</div>`);
       lines.push(`<div class="intel-role"><b>Skeptic</b> ${esc(ai.skeptic || '—')}</div>`);
       verdictHtml = `<div class="intel-role verdict"><b>Verdict</b> ${esc(ai.verdict || '—')}</div>`;
-      stampHtml = `<div class="intel-stamp">${esc(ai.trigger || 'Update')}${tStr ? ` · ${esc(tStr)}` : ''}</div>`;
+      stampHtml = `<div class="intel-stamp">${esc(stampLabel)}${tStr ? ` · ${esc(tStr)}` : ''}</div>`;
     }
 
     return `<div class="heat-intel"><div class="intel-pills">${pills.join('')}</div><div class="intel-box">${lines.join('')}${analogsHtml}${verdictHtml}${stampHtml}</div></div>`;

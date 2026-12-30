@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -13,13 +14,15 @@
   <meta http-equiv="Cache-Control" content="no-cache">
   <link rel="stylesheet" href="styles.css?v=75">
 </head>
+
 <body>
   <div class="page">
     <header class="hero">
       <div>
         <p class="eyebrow">4casters order book</p>
         <h1>Take counts by game</h1>
-        <p class="lede">Games in the next 24 hours, plus today’s live and finished games, counted by how often the feed says take each side.</p>
+        <p class="lede">Games in the next 24 hours, plus today’s live and finished games, counted by how often the feed
+          says take each side.</p>
       </div>
       <nav class="tabs" aria-label="Views">
         <a href="#board" class="tab" data-tab="board">Board</a>
@@ -33,47 +36,47 @@
     </header>
 
     <div id="boardView">
-    <section class="stats" aria-label="Summary">
-      <article class="stat">
-        <span>Games</span>
-        <strong id="statGames">—</strong>
-      </article>
-      <article class="stat">
-        <span>Take alerts</span>
-        <strong id="statAlerts">—</strong>
-      </article>
-      <article class="stat">
-        <span>Clear leans</span>
-        <strong id="statLeans">—</strong>
-      </article>
-      <article class="stat">
-        <span>Last alert</span>
-        <strong id="statLast">—</strong>
-      </article>
-    </section>
+      <section class="stats" aria-label="Summary">
+        <article class="stat">
+          <span>Games</span>
+          <strong id="statGames">—</strong>
+        </article>
+        <article class="stat">
+          <span>Take alerts</span>
+          <strong id="statAlerts">—</strong>
+        </article>
+        <article class="stat">
+          <span>Clear leans</span>
+          <strong id="statLeans">—</strong>
+        </article>
+        <article class="stat">
+          <span>Last alert</span>
+          <strong id="statLast">—</strong>
+        </article>
+      </section>
 
-    <section class="controls" aria-label="Filters">
-      <label class="search">
-        <span class="sr-only">Search games</span>
-        <input id="search" type="search" placeholder="Search a team or game" autocomplete="off">
-      </label>
-      <p class="scope">Next 24 hours · today’s live and finished games stay on the board</p>
-      <label class="sort">
-        Sort
-        <select id="sort">
-          <option value="start">Soonest start</option>
-          <option value="alerts">Most alerts</option>
-          <option value="edge">Highest edge</option>
-          <option value="moves">Line moving with lean</option>
-          <option value="lean">Strongest lean</option>
-          <option value="split">Closest split</option>
-        </select>
-      </label>
-    </section>
+      <section class="controls" aria-label="Filters">
+        <label class="search">
+          <span class="sr-only">Search games</span>
+          <input id="search" type="search" placeholder="Search a team or game" autocomplete="off">
+        </label>
+        <p class="scope">Next 24 hours · today’s live and finished games stay on the board</p>
+        <label class="sort">
+          Sort
+          <select id="sort">
+            <option value="start">Soonest start</option>
+            <option value="alerts">Most alerts</option>
+            <option value="edge">Highest edge</option>
+            <option value="moves">Line moving with lean</option>
+            <option value="lean">Strongest lean</option>
+            <option value="split">Closest split</option>
+          </select>
+        </label>
+      </section>
 
-    <div id="sports" class="sports" aria-label="Sports"></div>
-    <p id="statusLine" class="status-line">Loading takes…</p>
-    <main id="games" class="games"></main>
+      <div id="sports" class="sports" aria-label="Sports"></div>
+      <p id="statusLine" class="status-line">Loading takes…</p>
+      <main id="games" class="games"></main>
     </div>
 
     <section id="heatView" class="heat" hidden aria-label="Heat Map">
@@ -90,8 +93,10 @@
         <button type="button" class="chip" data-sort="aiDog">AI Dog</button>
         <div class="heat-tools">
           <div class="heat-search">
-            <input id="heatSearch" type="text" placeholder="Search team…" autocomplete="off" spellcheck="false" aria-label="Search heat maps">
-            <button type="button" id="heatSearchClear" class="heat-search-clear" aria-label="Clear search" hidden>×</button>
+            <input id="heatSearch" type="text" placeholder="Search team…" autocomplete="off" spellcheck="false"
+              aria-label="Search heat maps">
+            <button type="button" id="heatSearchClear" class="heat-search-clear" aria-label="Clear search"
+              hidden>×</button>
           </div>
           <div class="heat-sports" role="group" aria-label="Heat map sports"></div>
         </div>
@@ -119,7 +124,8 @@
   <script src="lines.js?v=6"></script>
   <script src="tv.js?v=3"></script>
   <script src="roi.js?v=10"></script>
-  <script src="heatmap.js?v=131"></script>
+  <script src="heatmap.js?v=132"></script>
   <script src="app.js?v=28"></script>
 </body>
+
 </html>

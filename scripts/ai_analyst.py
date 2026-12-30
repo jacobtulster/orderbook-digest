@@ -33,7 +33,8 @@ SYSTEM_INSTRUCTION = (
     "- verdict: 1 punchy sentence final call synthesizing both (take side or Pass).\n"
     "Be decisive when Pings AND Heat Map strongly align on the same side (7-10/10 confidence per doctrine). "
     "Signal priority order: #1 Orderbook Pings > #2 Open-to-Close Line Movement > #3 Heat Map exposure. "
-    "Pass only when heat maps are balanced with no line edge, pings actively oppose the lean, or large-sample evidence is negative — never Pass solely due to small early handle in NCAAB/soccer."
+    "Pass only when heat maps are balanced with no line edge, pings actively oppose the lean, or large-sample evidence is negative — never Pass solely due to small early handle in NCAAB/soccer. "
+    "All analysis is strictly PREGAME ONLY (opening-to-current pregame lines before tipoff). Never reference live scores or in-game live line drops."
 )
 
 RESPONSE_SCHEMA = {
@@ -97,6 +98,20 @@ def r2_put(key, obj, games_count=None):
         res.read()
         print(f"[ai] uploaded {key} ({len(body)//1024}KB gz, {games_count} games)", flush=True)
         return 200 <= res.status < 300
+
+
+def is_pregame(game, now_ms, live_override=None):
+    for lv in (live_override, (game or {}).get("live")):
+        if isinstance(lv, dict) and str(lv.get("state") or "").lower() in ("in", "post"):
+            return False
+    start_ms = (game or {}).get("startMs")
+    if start_ms is not None:
+        try:
+            if float(start_ms) <= float(now_ms):
+                return False
+        except (TypeError, ValueError):
+            pass
+    return True
 
 
 def time_bucket(game):
@@ -383,6 +398,8 @@ def main():
 
     books_data = r2_get_json("books.json") or {}
     games = books_data.get("games") or []
+    live_data = r2_get_json("live.json") or {}
+    live_map = live_data.get("games") or {}
     patterns_data = r2_get_json("patterns.json") or {}
     pat_map = patterns_data.get("games") or {}
     prev_ai = r2_get_json("ai.json") or {}
@@ -395,17 +412,48 @@ def main():
     now_dt = datetime.now(timezone.utc)
     now_iso = now_dt.isoformat()
     now_ts = now_dt.timestamp()
+    now_ms = now_ts * 1000.0
 
     keep_keys = {g["key"] for g in games if g.get("key")}
     merged = {k: v for k, v in prev_games.items() if k in keep_keys}
 
     to_run = []
+    repaired = 0
+    frozen_skipped = 0
     for g in games:
         key = g.get("key")
         if not key:
             continue
-        state = (g.get("live") or {}).get("state") or "pre"
-        if state == "post":
+        if not is_pregame(g, now_ms, live_map.get(key)):
+            frozen_skipped += 1
+            prev_entry = merged.get(key)
+            if isinstance(prev_entry, dict):
+                prev_pre = prev_entry.get("pregame") if isinstance(prev_entry.get("pregame"), dict) else None
+                if prev_pre and prev_pre.get("pick"):
+                    locked = {
+                        "side": prev_pre.get("side") or prev_entry.get("side") or "pass",
+                        "pick": prev_pre.get("pick"),
+                        "confidence": prev_pre.get("confidence", prev_entry.get("confidence")),
+                        "hunter": prev_pre.get("hunter", prev_entry.get("hunter", "")),
+                        "skeptic": prev_pre.get("skeptic", prev_entry.get("skeptic", "")),
+                        "verdict": prev_pre.get("verdict", prev_entry.get("verdict", "")),
+                        "trigger": "Pregame locked",
+                        "updatedAt": prev_pre.get("capturedAt") or prev_entry.get("updatedAt"),
+                        "frozen": True,
+                        "fp": prev_entry.get("fp"),
+                        "pregame": prev_pre,
+                    }
+                    if (
+                        not prev_entry.get("frozen")
+                        or prev_entry.get("pick") != locked["pick"]
+                        or prev_entry.get("verdict") != locked["verdict"]
+                        or prev_entry.get("confidence") != locked["confidence"]
+                    ):
+                        merged[key] = locked
+                        repaired += 1
+                else:
+                    merged.pop(key, None)
+                    repaired += 1
             continue
         pat = pat_map.get(key)
         fp = make_fingerprint(g, pat)
@@ -413,8 +461,18 @@ def main():
         if trigger:
             to_run.append((g, pat, trigger, fp))
 
-    print(f"[ai] model={GEMINI_MODEL} active={len(games)} triggered={len(to_run)} cached={len(merged)}", flush=True)
+    print(
+        f"[ai] model={GEMINI_MODEL} active={len(games)} triggered={len(to_run)} "
+        f"frozen_skipped={frozen_skipped} repaired={repaired} cached={len(merged)}",
+        flush=True,
+    )
     if not to_run:
+        if repaired > 0:
+            r2_put(
+                "live/ai.json.gz",
+                {"updatedAt": now_iso, "model": GEMINI_MODEL, "games": merged},
+                games_count=len(merged),
+            )
         return
 
     client = genai.Client(api_key=GEMINI_API_KEY)
@@ -457,28 +515,26 @@ def main():
                     "verdict": str(row.get("verdict") or ""),
                     "trigger": trig,
                     "updatedAt": now_iso,
+                    "frozen": False,
                     "fp": fp,
                 }
-                if state == "pre":
-                    kl_sp = ((g_obj.get("kalshiLines") or {}).get("spread") or {})
-                    entry["pregame"] = {
-                        "side": entry["side"],
-                        "pick": entry["pick"],
-                        "confidence": entry["confidence"],
-                        "hunter": entry["hunter"],
-                        "skeptic": entry["skeptic"],
-                        "verdict": entry["verdict"],
-                        "spreadHome": kl_sp.get("homeNow"),
-                        "dollars": (pat_obj or {}).get("dollars"),
-                        "houseNeed": (pat_obj or {}).get("houseNeed"),
-                        "houseSkewPct": (pat_obj or {}).get("houseSkewPct"),
-                        "archetype": (pat_obj or {}).get("archetype"),
-                        "pingTotal": (pat_obj or {}).get("pingTotal"),
-                        "pingSide": (pat_obj or {}).get("pingSide"),
-                        "capturedAt": now_iso,
-                    }
-                elif prev_pre:
-                    entry["pregame"] = prev_pre
+                kl_sp = ((g_obj.get("kalshiLines") or {}).get("spread") or {})
+                entry["pregame"] = {
+                    "side": entry["side"],
+                    "pick": entry["pick"],
+                    "confidence": entry["confidence"],
+                    "hunter": entry["hunter"],
+                    "skeptic": entry["skeptic"],
+                    "verdict": entry["verdict"],
+                    "spreadHome": kl_sp.get("homeNow"),
+                    "dollars": (pat_obj or {}).get("dollars"),
+                    "houseNeed": (pat_obj or {}).get("houseNeed"),
+                    "houseSkewPct": (pat_obj or {}).get("houseSkewPct"),
+                    "archetype": (pat_obj or {}).get("archetype"),
+                    "pingTotal": (pat_obj or {}).get("pingTotal"),
+                    "pingSide": (pat_obj or {}).get("pingSide"),
+                    "capturedAt": now_iso,
+                }
                 merged[k] = entry
                 added += 1
                 updated += 1
@@ -490,13 +546,13 @@ def main():
                     games_count=len(merged),
                 )
 
-    if updated > 0:
+    if updated > 0 or repaired > 0:
         r2_put(
             "live/ai.json.gz",
             {"updatedAt": now_iso, "model": GEMINI_MODEL, "games": merged},
             games_count=len(merged),
         )
-    print(f"[ai] updated {updated} games (total cached: {len(merged)})", flush=True)
+    print(f"[ai] updated {updated} games, repaired {repaired} (total cached: {len(merged)})", flush=True)
 
 
 if __name__ == "__main__":

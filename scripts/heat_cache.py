@@ -537,6 +537,10 @@ def attach_pregame(row, previous=None):
             prev_was_pre = (prev_state == "pre") or (prev_state not in ("in", "post") and prev_start > 0 and prev_start > time.time() * 1000)
             if previous.get("books") and prev_was_pre:
                 row["pregameBooks"] = compact_pregame(previous.get("books"))
+        if isinstance(previous.get("kalshiLines"), dict):
+            frozen_lines = dict(previous["kalshiLines"])
+            frozen_lines["frozen"] = True
+            row["kalshiLines"] = frozen_lines
         return row
     row.pop("pregameBooks", None)
     return row
@@ -1461,7 +1465,7 @@ def build_kalshi_lines(game, raw_by_kind, names, prev_lines=None, market_workers
     return out
 
 
-def kalshi_books(game, market_workers=3):
+def kalshi_books(game, market_workers=3, started=False):
     names = halves(game["matchup"])
     books = []
     raw_by_kind = {"ml": [], "spread": [], "total": []}
@@ -1522,13 +1526,20 @@ def kalshi_books(game, market_workers=3):
     with _lock:
         _game_books[game["key"]] = [book["ticker"] for book in books]
         prev_lines = _game_lines.get(game["key"])
-    try:
-        lines = build_kalshi_lines(game, raw_by_kind, names, prev_lines=prev_lines, market_workers=market_workers)
-    except Exception:
-        lines = None
-    if lines:
+    is_started = bool(started) or game_started(game)
+    if is_started and prev_lines:
+        frozen_lines = dict(prev_lines)
+        frozen_lines["frozen"] = True
         with _lock:
-            _game_lines[game["key"]] = lines
+            _game_lines[game["key"]] = frozen_lines
+    else:
+        try:
+            lines = build_kalshi_lines(game, raw_by_kind, names, prev_lines=prev_lines, market_workers=market_workers)
+        except Exception:
+            lines = None
+        if lines:
+            with _lock:
+                _game_lines[game["key"]] = lines
     return books
 
 
@@ -2117,18 +2128,22 @@ def cycle(batch=False, game_workers=4, quiet=False):
         }
         apply_live(row, boards, prev, fallback_live=game.get("kalshiLive"))
         game["startMs"] = row.get("startMs") or game.get("startMs")
+        started = game_started(row)
+        prev_lines = prev.get("kalshiLines") if isinstance(prev.get("kalshiLines"), dict) else None
         if (row.get("live") or {}).get("state") == "post" and prev.get("books"):
             row["books"] = [
                 book for book in prev["books"]
                 if book.get("source") != "Polymarket" or poly_book_fits(game, book.get("label") or "", book.get("slug"))
             ]
-            if prev.get("kalshiLines"):
-                row["kalshiLines"] = prev["kalshiLines"]
+            if prev_lines:
+                frozen_lines = dict(prev_lines)
+                frozen_lines["frozen"] = True
+                row["kalshiLines"] = frozen_lines
             attach_pregame(row, prev)
             return row, True
         books = []
         try:
-            books.extend(kalshi_books(game, market_workers=market_workers))
+            books.extend(kalshi_books(game, market_workers=market_workers, started=started))
         except Exception:
             pass
         try:
@@ -2136,24 +2151,20 @@ def cycle(batch=False, game_workers=4, quiet=False):
         except Exception:
             pass
         row["books"] = books
-        with _lock:
-            lines = _game_lines.get(game["key"])
-        if not lines and prev.get("kalshiLines"):
-            lines = prev["kalshiLines"]
-        if lines:
-            prev_lines = prev.get("kalshiLines") if isinstance(prev.get("kalshiLines"), dict) else None
-            if prev_lines and (row.get("live") or {}).get("state") == "post":
-                merged_lines = dict(lines)
-                for sec in ("ml", "spread", "total"):
-                    if isinstance(prev_lines.get(sec), dict) and isinstance(merged_lines.get(sec), dict):
-                        m_sec = dict(merged_lines[sec])
-                        for k, v in prev_lines[sec].items():
-                            if k not in m_sec and v is not None:
-                                m_sec[k] = v
-                        merged_lines[sec] = m_sec
-                lines = merged_lines
-            row["kalshiLines"] = lines
         apply_live(row, boards, prev, fallback_live=game.get("kalshiLive"))
+        if game_started(row) and prev_lines:
+            frozen_lines = dict(prev_lines)
+            frozen_lines["frozen"] = True
+            row["kalshiLines"] = frozen_lines
+            with _lock:
+                _game_lines[game["key"]] = frozen_lines
+        else:
+            with _lock:
+                lines = _game_lines.get(game["key"])
+            if not lines and prev_lines:
+                lines = prev_lines
+            if lines:
+                row["kalshiLines"] = lines
         attach_pregame(row, prev)
         return row, False
 
