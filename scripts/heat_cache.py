@@ -73,6 +73,8 @@ _lock = threading.Lock()
 _state = {"updatedAt": None, "building": True, "primed": False, "ready": 0, "total": 0, "games": []}
 _books = {}
 _game_books = {}
+_kalshi_open = {}
+_game_lines = {}
 _poly_events = {}
 _poly_slugs = {}
 _soccer_scan = {"day": "", "at": 0.0, "hot": []}
@@ -1016,9 +1018,283 @@ def find_poly_uncached(matchup, names, start_ms, game=None):
     return load_with_more(slug)
 
 
+def _kalshi_prob(value):
+    if value is None or value == "":
+        return None
+    try:
+        x = float(value)
+    except Exception:
+        return None
+    if x > 1.0:
+        x = x / 100.0
+    if x < 0.0 or x > 1.0:
+        return None
+    return x
+
+
+def kalshi_market_mid(market):
+    if not isinstance(market, dict):
+        return None
+    bid = _kalshi_prob(market.get("yes_bid_dollars") if market.get("yes_bid_dollars") is not None else market.get("yes_bid"))
+    ask = _kalshi_prob(market.get("yes_ask_dollars") if market.get("yes_ask_dollars") is not None else market.get("yes_ask"))
+    if bid is not None and ask is not None and bid > 0.01 and ask < 0.99 and (ask - bid) <= 0.12:
+        return (bid + ask) / 2.0
+    last = _kalshi_prob(market.get("last_price_dollars") if market.get("last_price_dollars") is not None else market.get("last_price"))
+    if last is not None and 0.01 < last < 0.99:
+        return last
+    return None
+
+
+def kalshi_candle_open(series_ticker, market_ticker, days=4):
+    with _lock:
+        if market_ticker in _kalshi_open:
+            return _kalshi_open[market_ticker]
+    now_ts = int(time.time())
+    q = urllib.parse.urlencode({
+        "start_ts": now_ts - days * 86400,
+        "end_ts": now_ts,
+        "period_interval": 60,
+    })
+    try:
+        data = get(f"{KALSHI}/series/{urllib.parse.quote(series_ticker)}/markets/{urllib.parse.quote(market_ticker)}/candlesticks?{q}", tries=3)
+    except Exception:
+        return None
+    time.sleep(0.03)
+    candles = (data or {}).get("candlesticks") or []
+    tight_open = None
+    trade_open = None
+    loose_open = None
+    for c in candles:
+        yb = c.get("yes_bid") or {}
+        ya = c.get("yes_ask") or {}
+        pr = c.get("price") or {}
+        bo = _kalshi_prob(yb.get("open_dollars") if yb.get("open_dollars") is not None else yb.get("open"))
+        ao = _kalshi_prob(ya.get("open_dollars") if ya.get("open_dollars") is not None else ya.get("open"))
+        po = _kalshi_prob(pr.get("open_dollars") if pr.get("open_dollars") is not None else pr.get("open"))
+        if tight_open is None and bo is not None and ao is not None and 0.01 < bo and ao < 0.99 and (ao - bo) <= 0.08:
+            tight_open = (bo + ao) / 2.0
+            break
+        if trade_open is None and po is not None and 0.01 < po < 0.99:
+            trade_open = po
+        if loose_open is None and bo is not None and ao is not None and 0.01 < bo and ao < 0.99 and (ao - bo) <= 0.16:
+            loose_open = (bo + ao) / 2.0
+    opener = tight_open if tight_open is not None else (trade_open if trade_open is not None else loose_open)
+    if opener is not None or len(candles) >= 2:
+        with _lock:
+            _kalshi_open[market_ticker] = opener
+    return opener
+
+
+def _interp_half(pairs):
+    clean = sorted([(float(x), float(p)) for x, p in pairs if x is not None and p is not None], key=lambda item: item[0])
+    if not clean:
+        return None
+    for i in range(len(clean) - 1):
+        x1, p1 = clean[i]
+        x2, p2 = clean[i + 1]
+        if (p1 >= 0.5 >= p2) or (p1 <= 0.5 <= p2):
+            if abs(p1 - p2) < 1e-6:
+                return round(x1 * 2) / 2.0
+            t = (0.5 - p1) / (p2 - p1)
+            return round((x1 + t * (x2 - x1)) * 2) / 2.0
+    best_x = min(clean, key=lambda item: abs(item[1] - 0.5))[0]
+    return round(best_x * 2) / 2.0
+
+
+def build_kalshi_lines(game, raw_by_kind, names, prev_lines=None, market_workers=3):
+    prev = prev_lines if isinstance(prev_lines, dict) else {}
+    days = 7 if game.get("sport") in ("NFL", "NCAAF") else 4
+    ml_markets = list(raw_by_kind.get("ml") or [])
+
+    sp_scored = []
+    for m in raw_by_kind.get("spread") or []:
+        try:
+            strike = float(m.get("floor_strike") or 0)
+        except Exception:
+            continue
+        if strike <= 0:
+            continue
+        side = parse_kalshi("spread", m, names)["side"]
+        mid = kalshi_market_mid(m)
+        sp_scored.append((abs((mid if mid is not None else 0.0) - 0.5), mid is not None, side, strike, m))
+    sp_scored.sort(key=lambda item: (not item[1], item[0]))
+    fav_side = sp_scored[0][2] if sp_scored else None
+    sp_selected = []
+    fav_cnt = 0
+    opp_cnt = 0
+    for item in sp_scored:
+        if item[2] == fav_side and fav_cnt < 4:
+            sp_selected.append(item)
+            fav_cnt += 1
+        elif item[2] != fav_side and opp_cnt < 2:
+            sp_selected.append(item)
+            opp_cnt += 1
+        if fav_cnt >= 4 and opp_cnt >= 2:
+            break
+
+    tot_scored = []
+    for m in raw_by_kind.get("total") or []:
+        try:
+            strike = float(m.get("floor_strike") or 0)
+        except Exception:
+            continue
+        if strike <= 0:
+            continue
+        mid = kalshi_market_mid(m)
+        tot_scored.append((abs((mid if mid is not None else 0.0) - 0.5), mid is not None, strike, m))
+    tot_scored.sort(key=lambda item: (not item[1], item[0]))
+    tot_selected = tot_scored[:5]
+
+    all_tickers = []
+    for m in ml_markets:
+        if m.get("ticker"):
+            all_tickers.append(m["ticker"])
+    for item in sp_selected:
+        if item[4].get("ticker"):
+            all_tickers.append(item[4]["ticker"])
+    for item in tot_selected:
+        if item[3].get("ticker"):
+            all_tickers.append(item[3]["ticker"])
+    all_tickers = list(dict.fromkeys(all_tickers))
+
+    open_map = {}
+    to_fetch = []
+    with _lock:
+        for t in all_tickers:
+            if t in _kalshi_open:
+                open_map[t] = _kalshi_open[t]
+            else:
+                to_fetch.append(t)
+
+    if to_fetch:
+        def fetch_open(ticker):
+            series = ticker.split("-")[0]
+            return ticker, kalshi_candle_open(series, ticker, days=days)
+        with ThreadPoolExecutor(max_workers=max(1, min(market_workers, 4))) as pool:
+            for ticker, op in pool.map(fetch_open, to_fetch):
+                open_map[ticker] = op
+
+    out = {}
+
+    ml_out = {}
+    prev_ml = prev.get("ml") if isinstance(prev.get("ml"), dict) else {}
+    for m in ml_markets:
+        ticker = m.get("ticker")
+        if not ticker:
+            continue
+        side = parse_kalshi("ml", m, names)["side"]
+        op = open_map.get(ticker)
+        nw = kalshi_market_mid(m)
+        if op is not None:
+            ml_out[f"{side}Open"] = round(op, 4)
+        if nw is not None:
+            ml_out[f"{side}Now"] = round(nw, 4)
+    if game.get("sport") != "SOCCER":
+        if "awayOpen" not in ml_out and "homeOpen" in ml_out:
+            ml_out["awayOpen"] = round(1.0 - ml_out["homeOpen"], 4)
+        elif "homeOpen" not in ml_out and "awayOpen" in ml_out:
+            ml_out["homeOpen"] = round(1.0 - ml_out["awayOpen"], 4)
+        if "awayNow" not in ml_out and "homeNow" in ml_out:
+            ml_out["awayNow"] = round(1.0 - ml_out["homeNow"], 4)
+        elif "homeNow" not in ml_out and "awayNow" in ml_out:
+            ml_out["homeNow"] = round(1.0 - ml_out["awayNow"], 4)
+    for k, v in prev_ml.items():
+        if k not in ml_out and v is not None:
+            ml_out[k] = v
+    if ml_out:
+        out["ml"] = ml_out
+
+    sp_open_pairs = []
+    sp_now_pairs = []
+    sp_main = None
+    for dist, has_mid, side, strike, m in sp_selected:
+        ticker = m.get("ticker")
+        op = open_map.get(ticker) if ticker else None
+        nw = kalshi_market_mid(m)
+        x = strike if side == "home" else -strike
+        if op is not None:
+            sp_open_pairs.append((x, op if side == "home" else (1.0 - op)))
+        if nw is not None:
+            sp_now_pairs.append((x, nw if side == "home" else (1.0 - nw)))
+        if sp_main is None and (has_mid or op is not None):
+            sp_main = {
+                "mainSide": side,
+                "mainStrike": strike,
+                "mainOpenProb": round(op, 4) if op is not None else None,
+                "mainNowProb": round(nw, 4) if nw is not None else None,
+            }
+    sp_out = {}
+    prev_sp = prev.get("spread") if isinstance(prev.get("spread"), dict) else {}
+    h_open = _interp_half(sp_open_pairs)
+    h_now = _interp_half(sp_now_pairs)
+    if h_open is not None:
+        sp_out["homeOpen"] = -h_open if h_open != 0 else 0.0
+    if h_now is not None:
+        sp_out["homeNow"] = -h_now if h_now != 0 else 0.0
+    if sp_main:
+        for k, v in sp_main.items():
+            if v is not None:
+                sp_out[k] = v
+    if "homeOpen" not in sp_out and prev_sp.get("homeOpen") is not None:
+        sp_out["homeOpen"] = prev_sp["homeOpen"]
+    if "homeNow" not in sp_out and prev_sp.get("homeNow") is not None:
+        sp_out["homeNow"] = prev_sp["homeNow"]
+    if "mainOpenProb" not in sp_out and prev_sp.get("mainSide") == sp_out.get("mainSide") and prev_sp.get("mainStrike") == sp_out.get("mainStrike") and prev_sp.get("mainOpenProb") is not None:
+        sp_out["mainOpenProb"] = prev_sp["mainOpenProb"]
+    if not sp_out and prev_sp:
+        sp_out = dict(prev_sp)
+    if sp_out:
+        out["spread"] = sp_out
+
+    tot_open_pairs = []
+    tot_now_pairs = []
+    tot_main = None
+    for dist, has_mid, strike, m in tot_selected:
+        ticker = m.get("ticker")
+        op = open_map.get(ticker) if ticker else None
+        nw = kalshi_market_mid(m)
+        if op is not None:
+            tot_open_pairs.append((strike, op))
+        if nw is not None:
+            tot_now_pairs.append((strike, nw))
+        if tot_main is None and (has_mid or op is not None):
+            tot_main = {
+                "mainStrike": strike,
+                "mainOpenProb": round(op, 4) if op is not None else None,
+                "mainNowProb": round(nw, 4) if nw is not None else None,
+            }
+    tot_out = {}
+    prev_tot = prev.get("total") if isinstance(prev.get("total"), dict) else {}
+    t_open = _interp_half(tot_open_pairs)
+    t_now = _interp_half(tot_now_pairs)
+    if t_open is not None:
+        tot_out["openLine"] = t_open
+    if t_now is not None:
+        tot_out["nowLine"] = t_now
+    if tot_main:
+        for k, v in tot_main.items():
+            if v is not None:
+                tot_out[k] = v
+    if "openLine" not in tot_out and prev_tot.get("openLine") is not None:
+        tot_out["openLine"] = prev_tot["openLine"]
+    if "nowLine" not in tot_out and prev_tot.get("nowLine") is not None:
+        tot_out["nowLine"] = prev_tot["nowLine"]
+    if "mainOpenProb" not in tot_out and prev_tot.get("mainStrike") == tot_out.get("mainStrike") and prev_tot.get("mainOpenProb") is not None:
+        tot_out["mainOpenProb"] = prev_tot["mainOpenProb"]
+    if not tot_out and prev_tot:
+        tot_out = dict(prev_tot)
+    if tot_out:
+        out["total"] = tot_out
+
+    if out:
+        out["updatedAt"] = datetime.now(timezone.utc).isoformat()
+    return out
+
+
 def kalshi_books(game, market_workers=3):
     names = halves(game["matchup"])
     books = []
+    raw_by_kind = {"ml": [], "spread": [], "total": []}
     suffix = "-".join(game["event"].split("-")[1:])
     family = re.sub(r"GAME$", "", game["event"].split("-")[0])
     for kind, ticker in (("ml", f"{family}GAME-{suffix}"), ("spread", f"{family}SPREAD-{suffix}"), ("total", f"{family}TOTAL-{suffix}")):
@@ -1033,11 +1309,12 @@ def kalshi_books(game, market_workers=3):
         time.sleep(0.08)
         jobs = []
         for market in markets:
-            vol = float(market.get("volume_fp") or 0)
-            if vol <= 0:
-                continue
             title = f"{market.get('title') or ''} {market.get('yes_sub_title') or ''}"
             if skip_market(title):
+                continue
+            raw_by_kind[kind].append(market)
+            vol = float(market.get("volume_fp") or 0)
+            if vol <= 0:
                 continue
             key = market["ticker"]
             last_price = float(market.get("last_price_dollars") or 0)
@@ -1074,6 +1351,14 @@ def kalshi_books(game, market_workers=3):
                         books.append(book)
     with _lock:
         _game_books[game["key"]] = [book["ticker"] for book in books]
+        prev_lines = _game_lines.get(game["key"])
+    try:
+        lines = build_kalshi_lines(game, raw_by_kind, names, prev_lines=prev_lines, market_workers=market_workers)
+    except Exception:
+        lines = None
+    if lines:
+        with _lock:
+            _game_lines[game["key"]] = lines
     return books
 
 
@@ -1328,6 +1613,18 @@ def restore_state():
         if key and raw:
             _books[key] = restore_book(raw)
     _game_books.update(saved.get("games") or {})
+    for ticker, val in (saved.get("kalshiOpen") or {}).items():
+        if not ticker:
+            continue
+        if val is None:
+            _kalshi_open[ticker] = None
+        else:
+            p = _kalshi_prob(val)
+            if p is not None:
+                _kalshi_open[ticker] = p
+    for gkey, ldata in (saved.get("gameLines") or {}).items():
+        if gkey and isinstance(ldata, dict):
+            _game_lines[gkey] = ldata
     _poly_slugs.update(saved.get("polySlugs") or {})
     saved_scan = saved.get("soccerScan")
     if isinstance(saved_scan, dict):
@@ -1353,6 +1650,8 @@ def save_state():
                 for key, book in _books.items()
             },
             "games": dict(_game_books),
+            "kalshiOpen": dict(_kalshi_open),
+            "gameLines": dict(_game_lines),
             "polySlugs": dict(_poly_slugs),
             "soccerScan": dict(_soccer_scan),
         }
@@ -1433,6 +1732,7 @@ def publish_lives():
 
 def prune_state(games):
     keep_games = {row["key"] for row in games or [] if row.get("key")}
+    keep_suffixes = {k.split("-", 1)[1] for k in keep_games if "-" in k}
     keep_books = set()
     for row in games or []:
         for book in (row.get("books") or []):
@@ -1445,6 +1745,14 @@ def prune_state(games):
         for key in list(_game_books.keys()):
             if key not in keep_games:
                 _game_books.pop(key, None)
+        for key in list(_game_lines.keys()):
+            if key not in keep_games:
+                _game_lines.pop(key, None)
+        for ticker in list(_kalshi_open.keys()):
+            parts = str(ticker).split("-")
+            suf = parts[1] if len(parts) >= 2 else ticker
+            if suf not in keep_suffixes:
+                _kalshi_open.pop(ticker, None)
         for key in list(_poly_slugs.keys()):
             if key not in keep_games:
                 _poly_slugs.pop(key, None)
@@ -1498,6 +1806,8 @@ def cycle(batch=False):
                 book for book in prev["books"]
                 if book.get("source") != "Polymarket" or poly_book_fits(game, book.get("label") or "", book.get("slug"))
             ]
+            if prev.get("kalshiLines"):
+                row["kalshiLines"] = prev["kalshiLines"]
             attach_pregame(row, prev)
             return row, True
         books = []
@@ -1510,6 +1820,23 @@ def cycle(batch=False):
         except Exception:
             pass
         row["books"] = books
+        with _lock:
+            lines = _game_lines.get(game["key"])
+        if not lines and prev.get("kalshiLines"):
+            lines = prev["kalshiLines"]
+        if lines:
+            prev_lines = prev.get("kalshiLines") if isinstance(prev.get("kalshiLines"), dict) else None
+            if prev_lines and (row.get("live") or {}).get("state") == "post":
+                merged_lines = dict(lines)
+                for sec in ("ml", "spread", "total"):
+                    if isinstance(prev_lines.get(sec), dict) and isinstance(merged_lines.get(sec), dict):
+                        m_sec = dict(merged_lines[sec])
+                        for k, v in prev_lines[sec].items():
+                            if k not in m_sec and v is not None:
+                                m_sec[k] = v
+                        merged_lines[sec] = m_sec
+                lines = merged_lines
+            row["kalshiLines"] = lines
         apply_live(row, boards, prev, fallback_live=game.get("kalshiLive"))
         attach_pregame(row, prev)
         return row, False
