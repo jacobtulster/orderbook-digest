@@ -39,7 +39,8 @@ SYSTEM_INSTRUCTION = (
     "Signal priority order: #1 Orderbook Pings > #2 Open-to-Close Line Movement > #3 Heat Map exposure. "
     "Pass only when heat maps are balanced with no line edge, pings actively oppose the lean, or large-sample evidence is negative — never Pass solely due to small early handle in NCAAB/soccer. "
     "All analysis is strictly PREGAME ONLY (opening-to-current pregame lines before tipoff). Never reference live scores or in-game live line drops. "
-    "Read `pingsSummary` and `lineMoveSummary` verbatim—NEVER swap which team owns the pings. Shorter American odds (+182→+160 or -125→-141) mean positive steam TOWARD that team; longer odds (+153→+174) mean drifting AGAINST. When #1 Pings AND #2 Line Movement both align on Team A while #3 Heat Map favors Team B, #1 + #2 outrank #3: back Team A (6-8/10) and have Skeptic flag the opposing heat-map exposure."
+    "Read `pingsSummary` and `lineMoveSummary` verbatim—NEVER swap which team owns the pings. Shorter American odds (+182→+160 or -125→-141) mean positive steam TOWARD that team; longer odds (+153→+174) mean drifting AGAINST. When #1 Pings AND #2 Line Movement both align on Team A while #3 Heat Map favors Team B, #1 + #2 outrank #3: back Team A (6-8/10) and have Skeptic flag the opposing heat-map exposure. "
+    "Follow `heatMapSummary` and `pillarScoreboard` verbatim—NEVER contradict which team the house/heat map wants, and NEVER pick a side that opposes BOTH strong #1 Pings AND #3 Heat Map. When #1 Strong Pings + #3 Strong Heat Map align on Team A while #2 Line Move mildly favors Team B, back Team A at 8/10 (Skeptic flags the mild steam headwind). When #1 Strong Pings + #2 Line Move align on Team A while #3 Heat Map opposes, back Team A at 6-7/10 (Skeptic flags the opposing heat map)."
 )
 
 RESPONSE_SCHEMA = {
@@ -281,6 +282,116 @@ def build_line_move_summary(game, pat):
     return " · ".join(parts) if parts else "No line movement data"
 
 
+def _heat_side_info(game, pat):
+    away_t = (pat or {}).get("awayTeam") or halves(game.get("matchup") or "")[0] or "Away"
+    home_t = (pat or {}).get("homeTeam") or halves(game.get("matchup") or "")[1] or "Home"
+    fav_t = (pat or {}).get("favTeam") or ""
+    dog_t = (pat or {}).get("dogTeam") or ""
+    house_need = str((pat or {}).get("houseNeed") or "").upper()
+    skew = float((pat or {}).get("houseSkewPct") or 0.0)
+    dollars = float((pat or {}).get("dollars") or 0.0)
+    away_pl = float((pat or {}).get("houseAwayPl") or 0.0)
+    home_pl = float((pat or {}).get("houseHomePl") or 0.0)
+    wanted_team = ""
+    opposed_team = ""
+    if house_need == "DOG" and dog_t:
+        wanted_team = dog_t
+        opposed_team = fav_t or (home_t if dog_t == away_t else away_t)
+    elif house_need == "FAV" and fav_t:
+        wanted_team = fav_t
+        opposed_team = dog_t or (home_t if fav_t == away_t else away_t)
+    return away_t, home_t, house_need, skew, dollars, away_pl, home_pl, wanted_team, opposed_team
+
+
+def build_heatmap_summary(game, pat):
+    away_t, home_t, house_need, skew, dollars, away_pl, home_pl, wanted_team, opposed_team = _heat_side_info(game, pat)
+    if not pat or abs(skew) < 0.08 or not wanted_team:
+        return f"BALANCED HEAT MAP (${dollars:,.0f} handle, {abs(skew)*100:.0f}% skew — no strong house side)"
+    strength = "STRONG " if abs(skew) >= 0.25 else ""
+    return (
+        f"{strength}HEAT MAP FOR {wanted_team} ({house_need}): House wants {wanted_team} "
+        f"({abs(skew)*100:.0f}% skew on ${dollars:,.0f}; {home_t} P/L ${home_pl:+,.0f}, {away_t} P/L ${away_pl:+,.0f}). "
+        f"Heat map OPPOSES {opposed_team}."
+    )
+
+
+def build_pillar_scoreboard(game, pat):
+    away_t, home_t, house_need, skew, dollars, away_pl, home_pl, wanted_team, opposed_team = _heat_side_info(game, pat)
+    # Pillar 1: Pings
+    ap = int((pat or {}).get("awayPings") or 0)
+    hp = int((pat or {}).get("homePings") or 0)
+    p1_team = None
+    p1_strength = "NONE"
+    if ap + hp == 0:
+        p1_txt = "NEUTRAL (0-0)"
+    elif ap == hp:
+        p1_txt = f"SPLIT ({hp}-{ap})"
+        p1_strength = "SPLIT"
+    else:
+        win_p, lose_p = max(hp, ap), min(hp, ap)
+        gap = abs(hp - ap)
+        p1_team = home_t if hp > ap else away_t
+        if gap >= 3 or (win_p >= 5 and win_p >= lose_p * 2):
+            p1_strength = "STRONG"
+            p1_txt = f"{p1_team} STRONG ({win_p}-{lose_p})"
+        else:
+            p1_strength = "SMALL"
+            p1_txt = f"{p1_team} SMALL ({win_p}-{lose_p})"
+
+    # Pillar 2: Line movement
+    kl = (game or {}).get("kalshiLines") or {}
+    sp = kl.get("spread") or {}
+    ml = kl.get("ml") or {}
+    p2_team = None
+    p2_txt = "FLAT/NEUTRAL"
+    if sp.get("homeOpen") is not None and sp.get("homeNow") is not None:
+        diff = float(sp["homeNow"]) - float(sp["homeOpen"])
+        if diff <= -0.5:
+            p2_team = home_t
+            p2_txt = f"{home_t} (spread {diff:+.1f}pt)"
+        elif diff >= 0.5:
+            p2_team = away_t
+            p2_txt = f"{away_t} (spread {diff:+.1f}pt)"
+    if not p2_team:
+        dh = (float(ml["homeNow"]) - float(ml["homeOpen"])) if (ml.get("homeOpen") is not None and ml.get("homeNow") is not None) else 0.0
+        da = (float(ml["awayNow"]) - float(ml["awayOpen"])) if (ml.get("awayOpen") is not None and ml.get("awayNow") is not None) else 0.0
+        if dh >= 0.02 and dh >= da:
+            p2_team = home_t
+            p2_txt = f"{home_t} (ML {dh*100:+.1f}% prob)"
+        elif da >= 0.02 and da > dh:
+            p2_team = away_t
+            p2_txt = f"{away_t} (ML {da*100:+.1f}% prob)"
+
+    # Pillar 3: Heat map
+    p3_team = None
+    p3_strength = "BALANCED"
+    if pat and wanted_team and abs(skew) >= 0.10:
+        p3_team = wanted_team
+        p3_strength = "STRONG" if abs(skew) >= 0.25 else "MODEST"
+        p3_txt = f"{wanted_team} {p3_strength} ({abs(skew)*100:.0f}% {house_need})"
+    else:
+        p3_txt = "BALANCED"
+
+    # Alignment hint
+    if p1_strength == "STRONG" and p1_team and p3_team == p1_team:
+        if p2_team == p1_team:
+            hint = f"TRIFECTA ALIGNED ON {p1_team} (9-10/10 target)"
+        elif not p2_team:
+            hint = f"#1 Pings + #3 Heat Map aligned on {p1_team} with flat line (8-9/10 target)"
+        else:
+            hint = f"#1 Strong Pings + #3 Heat Map aligned on {p1_team} vs mild/opposing #2 steam (7-8/10 target on {p1_team})"
+    elif p1_strength == "STRONG" and p1_team and p2_team == p1_team:
+        hint = f"#1 Strong Pings + #2 Line Move aligned on {p1_team} vs opposing #3 Heat Map (6-7/10 target on {p1_team})"
+    elif p1_strength == "NONE" and p2_team and p3_team == p2_team:
+        hint = f"#2 Line Move + #3 Heat Map aligned on {p2_team} with 0-0 neutral pings (7-8/10 target on {p2_team})"
+    elif p1_strength == "SMALL" and p1_team and not p2_team and p3_team and p3_team != p1_team:
+        hint = "Small last-hour ping lean vs opposing heat map (5/10 max)"
+    else:
+        hint = "Mixed / single-pillar spot"
+
+    return f"#1 Pings: {p1_txt} | #2 Line: {p2_txt} | #3 Heat: {p3_txt} => {hint}"
+
+
 def make_fingerprint(game, pat):
     kl = game.get("kalshiLines") or {}
     sp = kl.get("spread") or {}
@@ -464,6 +575,8 @@ def build_prompt_batch(batch):
             },
             "pingsSummary": build_pings_summary(g, pat),
             "lineMoveSummary": build_line_move_summary(g, pat),
+            "heatMapSummary": build_heatmap_summary(g, pat),
+            "pillarScoreboard": build_pillar_scoreboard(g, pat),
             "total": {"open": tot.get("openLine"), "now": tot.get("nowLine")},
             "pattern": {
                 "archetype": pat.get("archetype"),

@@ -99,6 +99,18 @@
         "skeptic": "Both pings arrived only inside the final hour (0-0 in 1hr-before) and the heat map is mediocre/opposing (29% FAV skew).",
         "verdict": "Mild lean on Chattanooga +2.5 (5/10) — flat spread and tiny last-hour ping edge are tempered by a mediocre opposing heat map."
       }
+    },
+    {
+      "matchup": "Arsenal vs Fulham",
+      "sport": "SOCCER",
+      "spot": "Pregame EPL; overwhelming 18-6 pings on Fulham +1 (DOG); huge ideal DOG heat map (House wants DOG Fulham with 78% skew on $369K, +$180K book profit on Fulham/Draw vs -$107K loss on Arsenal); mild ML steam on Arsenal (-163 -> -182, +2.5% prob, spread flat at Fulham +1); k-NN 15-10 (60% DOG).",
+      "expectedOutput": {
+        "pick": "Fulham +1",
+        "confidence": 8,
+        "hunter": "Overwhelming 18-6 orderbook ping dominance on Fulham aligns with a massive 78% underdog heat map ($369K handle, +$180K house profit on Fulham/Draw vs -$107K Arsenal loss).",
+        "skeptic": "Arsenal picked up mild moneyline steam (-163 to -182) and owned the first ping, creating a small headwind against the dog.",
+        "verdict": "Strong lean on Fulham +1 (8/10) — overwhelming Pings + ideal Heat Map confluence easily outweighs mild Arsenal ML steam."
+      }
     }
   ]
 }
