@@ -1056,10 +1056,10 @@ def kalshi_candle_open(series_ticker, market_ticker, days=4):
         "period_interval": 60,
     })
     try:
-        data = get(f"{KALSHI}/series/{urllib.parse.quote(series_ticker)}/markets/{urllib.parse.quote(market_ticker)}/candlesticks?{q}", tries=3)
+        data = get(f"{KALSHI}/series/{urllib.parse.quote(series_ticker)}/markets/{urllib.parse.quote(market_ticker)}/candlesticks?{q}", tries=2)
     except Exception:
         return None
-    time.sleep(0.03)
+    time.sleep(0.05)
     candles = (data or {}).get("candlesticks") or []
     tight_open = None
     trade_open = None
@@ -1167,12 +1167,9 @@ def build_kalshi_lines(game, raw_by_kind, names, prev_lines=None, market_workers
                 to_fetch.append(t)
 
     if to_fetch:
-        def fetch_open(ticker):
+        for ticker in to_fetch:
             series = ticker.split("-")[0]
-            return ticker, kalshi_candle_open(series, ticker, days=days)
-        with ThreadPoolExecutor(max_workers=max(1, min(market_workers, 4))) as pool:
-            for ticker, op in pool.map(fetch_open, to_fetch):
-                open_map[ticker] = op
+            open_map[ticker] = kalshi_candle_open(series, ticker, days=days)
 
     out = {}
 

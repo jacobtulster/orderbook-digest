@@ -2010,116 +2010,150 @@
     return '';
   }
 
-  function linesHtml(game, map) {
+  function lmLine(n) {
+    if (n > 0) return `+${fmtLineNum(n)}`;
+    if (n < 0) return `−${fmtLineNum(Math.abs(n))}`;
+    return 'PK';
+  }
+
+  function lmPrice(n) {
+    return n > 0 ? `+${n}` : `−${Math.abs(n)}`;
+  }
+
+  function lmCents(n) {
+    return n < 0 ? n + 100 : n - 100;
+  }
+
+  function americanIntFromProb(price) {
+    const p = clamp(Number(price) || 0.5, 0.02, 0.98);
+    return p >= 0.5 ? -Math.round((100 * p) / (1 - p)) : Math.round((100 * (1 - p)) / p);
+  }
+
+  function heatLeanInfo(board, names, favSide) {
+    const sides = board && Array.isArray(board.sides) ? board.sides : [];
+    const top = sides[0];
+    const next = sides[1];
+    if (!top || !top.count || (next && next.count === top.count) || !names) return null;
+    const mine = C.tokens ? C.tokens(top.name) : [];
+    const score = (name) => {
+      const tokHits = C.tokens ? C.tokens(name).filter((t) => mine.includes(t)).length : 0;
+      const match = C.sideMatch ? C.sideMatch(top.name, name) / 2 : 0;
+      return tokHits + match;
+    };
+    const sa = score(names.away);
+    const sh = score(names.home);
+    if (Math.max(sa, sh) < 0.33 || sa === sh) return null;
+    const side = sa > sh ? 'away' : 'home';
+    return favSide ? { side, kind: side === favSide ? 'fav' : 'dog' } : null;
+  }
+
+  function heatLineMoveHtml(game, map, board) {
     const row = cacheRow(game);
     const kl = liveKalshiNow(game, row);
-    if (!kl) return '';
-    const names = (map && map.names) || halves(game.matchup);
-    if (!names) return '';
-    const live = (map && map.live) || cacheLive(game) || null;
-    const sport = game.sport;
-    const isSoccer = soccerSport(sport);
-    const isMl = moneylineSport(sport);
+    if (kl && (kl.spread || kl.total || kl.ml)) {
+      const names = (map && map.names) || halves(game.matchup);
+      if (names) {
+        const live = (map && map.live) || cacheLive(game) || null;
+        const sport = game.sport;
+        const isSoccer = soccerSport(sport);
+        const isMl = moneylineSport(sport);
+        const awayLbl = shortTeamLabel(names.away, sport, live && live.awayAbbr);
+        const homeLbl = shortTeamLabel(names.home, sport, live && live.homeAbbr);
 
-    let spreadPill = '';
-    if (kl.spread) {
-      const s = kl.spread;
-      const hasOpen = Number.isFinite(s.homeOpen);
-      const hasNow = Number.isFinite(s.homeNow);
-      const oSide = hasOpen ? formatSpreadSide(s.homeOpen, names, sport, live) : null;
-      const nSide = hasNow ? formatSpreadSide(s.homeNow, names, sport, live) : null;
-      const hasMainO = Number.isFinite(s.mainOpenProb);
-      const hasMainN = Number.isFinite(s.mainNowProb);
-      const moved = (hasOpen && hasNow && Math.abs(s.homeNow - s.homeOpen) >= 0.5)
-        || (hasMainO && hasMainN && Math.abs(s.mainNowProb - s.mainOpenProb) >= 0.02);
-      let body = '';
-      if (oSide && nSide) {
-        if (s.homeOpen !== s.homeNow) {
-          if (oSide.favSide === nSide.favSide && oSide.favSide !== 'pk') {
-            body = `${esc(nSide.team)} ${esc(oSide.num)}<span class="arrow">→</span><span class="now">${esc(nSide.num)}</span>`;
-          } else {
-            body = `${esc(oSide.label)}<span class="arrow">→</span><span class="now">${esc(nSide.label)}</span>`;
+        let favSide = null;
+        if (kl.spread && Number.isFinite(kl.spread.homeNow) && kl.spread.homeNow !== 0) {
+          favSide = kl.spread.homeNow < 0 ? 'home' : 'away';
+        } else if (kl.spread && Number.isFinite(kl.spread.homeOpen) && kl.spread.homeOpen !== 0) {
+          favSide = kl.spread.homeOpen < 0 ? 'home' : 'away';
+        } else if (kl.ml && Number.isFinite(kl.ml.homeNow) && Number.isFinite(kl.ml.awayNow) && kl.ml.homeNow !== kl.ml.awayNow) {
+          favSide = kl.ml.homeNow > kl.ml.awayNow ? 'home' : 'away';
+        }
+        const lean = heatLeanInfo(board, names, favSide);
+        const hot = (side) => (lean && side === lean.side ? ` lean ${lean.kind}` : '');
+
+        let spreadRow = '';
+        if (kl.spread && Number.isFinite(kl.spread.homeOpen) && Number.isFinite(kl.spread.homeNow)) {
+          const s = kl.spread;
+          const homeFav = s.homeNow < 0 || (s.homeNow === 0 && s.homeOpen < 0);
+          const favLbl = homeFav ? homeLbl : awayLbl;
+          const open = homeFav ? s.homeOpen : -s.homeOpen;
+          const now = homeFav ? s.homeNow : -s.homeNow;
+          const d = Math.round((now - open) * 10) / 10;
+          const toward = d < 0 ? (homeFav ? 'home' : 'away') : (homeFav ? 'away' : 'home');
+          let move = 'no move';
+          if (d < 0) {
+            move = `<b class="mv${hot(toward)}">−${fmtLineNum(Math.abs(d))} fav</b>`;
+          } else if (d > 0) {
+            move = `<b class="mv${hot(toward)}">+${fmtLineNum(d)} dog</b>`;
+          } else if (Number.isFinite(s.mainOpenProb) && Number.isFinite(s.mainNowProb)) {
+            const mo = americanIntFromProb(s.mainOpenProb);
+            const mn = americanIntFromProb(s.mainNowProb);
+            if (mo !== mn) move = `(${lmPrice(mo)} → ${lmPrice(mn)})`;
           }
-        } else if (hasMainO && hasMainN && Number.isFinite(s.mainStrike) && s.mainSide) {
-          const mLbl = s.mainSide === 'home'
-            ? shortTeamLabel(names.home, sport, live && live.homeAbbr)
-            : shortTeamLabel(names.away, sport, live && live.awayAbbr);
-          body = `${esc(mLbl)} -${fmtLineNum(s.mainStrike)} (${probMoveHtml(s.mainOpenProb, s.mainNowProb)})`;
-        } else {
-          body = `<span class="now">${esc(nSide.label)}</span>`;
+          spreadRow = `<div><span class="lm-k">Spread</span> ${esc(favLbl)} ${lmLine(open)} → ${lmLine(now)} · ${move}</div>`;
         }
-      } else if (nSide) {
-        body = `<span class="now">${esc(nSide.label)}</span>`;
-      } else if (oSide) {
-        body = esc(oSide.label);
-      }
-      if (body) spreadPill = `<span class="heat-line-pill${moved ? ' moved' : ''}"><small>Spread</small>${body}</span>`;
-    }
 
-    let totalPill = '';
-    if (kl.total) {
-      const t = kl.total;
-      const hasOpen = Number.isFinite(t.openLine);
-      const hasNow = Number.isFinite(t.nowLine);
-      const hasMainO = Number.isFinite(t.mainOpenProb);
-      const hasMainN = Number.isFinite(t.mainNowProb);
-      const moved = (hasOpen && hasNow && Math.abs(t.nowLine - t.openLine) >= 0.5)
-        || (hasMainO && hasMainN && Math.abs(t.mainNowProb - t.mainOpenProb) >= 0.02);
-      let body = '';
-      if (hasOpen && hasNow) {
-        if (t.openLine !== t.nowLine) {
-          body = `${fmtLineNum(t.openLine)}<span class="arrow">→</span><span class="now">${fmtLineNum(t.nowLine)}</span>`;
-        } else if (hasMainO && hasMainN && Number.isFinite(t.mainStrike)) {
-          body = `${fmtLineNum(t.nowLine)} (O${fmtLineNum(t.mainStrike)} ${probMoveHtml(t.mainOpenProb, t.mainNowProb)})`;
-        } else {
-          body = `<span class="now">${fmtLineNum(t.nowLine)}</span>`;
+        let totalRow = '';
+        if (kl.total && Number.isFinite(kl.total.openLine) && Number.isFinite(kl.total.nowLine)) {
+          const t = kl.total;
+          const d = Math.round((t.nowLine - t.openLine) * 10) / 10;
+          const move = d === 0
+            ? 'no move'
+            : d > 0
+              ? `<b class="mv">+${fmtLineNum(d)} over</b>`
+              : `<b class="mv">−${fmtLineNum(Math.abs(d))} under</b>`;
+          totalRow = `<div><span class="lm-k">Total</span> ${fmtLineNum(t.openLine)} → ${fmtLineNum(t.nowLine)} · ${move}</div>`;
         }
-      } else if (hasNow) {
-        body = `<span class="now">${fmtLineNum(t.nowLine)}</span>`;
-      } else if (hasOpen) {
-        body = fmtLineNum(t.openLine);
-      }
-      if (body) totalPill = `<span class="heat-line-pill${moved ? ' moved' : ''}"><small>Total</small>${body}</span>`;
-    }
 
-    let mlPill = '';
-    if (kl.ml) {
-      const m = kl.ml;
-      const awayLbl = shortTeamLabel(names.away, sport, live && live.awayAbbr);
-      const homeLbl = shortTeamLabel(names.home, sport, live && live.homeAbbr);
-      const sideBits = (label, op, nw) => {
-        const txt = probMoveHtml(op, nw);
-        return txt ? `${esc(label)} ${txt}` : '';
-      };
-      const moved = (Number.isFinite(m.awayOpen) && Number.isFinite(m.awayNow) && Math.abs(m.awayNow - m.awayOpen) >= 0.02)
-        || (Number.isFinite(m.homeOpen) && Number.isFinite(m.homeNow) && Math.abs(m.homeNow - m.homeOpen) >= 0.02)
-        || (Number.isFinite(m.tieOpen) && Number.isFinite(m.tieNow) && Math.abs(m.tieNow - m.tieOpen) >= 0.02);
-      let body = '';
-      if (isSoccer) {
-        body = [
-          sideBits(awayLbl, m.awayOpen, m.awayNow),
-          sideBits('Draw', m.tieOpen, m.tieNow),
-          sideBits(homeLbl, m.homeOpen, m.homeNow),
-        ].filter(Boolean).join(' · ');
-      } else if (isMl) {
-        const hP = Number.isFinite(m.homeNow) ? m.homeNow : (Number.isFinite(m.homeOpen) ? m.homeOpen : 0);
-        const aP = Number.isFinite(m.awayNow) ? m.awayNow : (Number.isFinite(m.awayOpen) ? m.awayOpen : 0);
-        const first = hP >= aP ? sideBits(homeLbl, m.homeOpen, m.homeNow) : sideBits(awayLbl, m.awayOpen, m.awayNow);
-        const second = hP >= aP ? sideBits(awayLbl, m.awayOpen, m.awayNow) : sideBits(homeLbl, m.homeOpen, m.homeNow);
-        body = [first, second].filter(Boolean).join(' · ');
-      } else {
-        const hP = Number.isFinite(m.homeNow) ? m.homeNow : (Number.isFinite(m.homeOpen) ? m.homeOpen : 0);
-        const aP = Number.isFinite(m.awayNow) ? m.awayNow : (Number.isFinite(m.awayOpen) ? m.awayOpen : 0);
-        body = hP >= aP ? sideBits(homeLbl, m.homeOpen, m.homeNow) : sideBits(awayLbl, m.awayOpen, m.awayNow);
-      }
-      if (body) mlPill = `<span class="heat-line-pill${moved ? ' moved' : ''}"><small>ML</small>${body}</span>`;
-    }
+        let mlRow = '';
+        if (kl.ml) {
+          const m = kl.ml;
+          if (!isSoccer && Number.isFinite(m.awayOpen) && Number.isFinite(m.awayNow) && Number.isFinite(m.homeOpen) && Number.isFinite(m.homeNow)) {
+            const aO = americanIntFromProb(m.awayOpen);
+            const aN = americanIntFromProb(m.awayNow);
+            const hO = americanIntFromProb(m.homeOpen);
+            const hN = americanIntFromProb(m.homeNow);
+            const toA = lmCents(aO) - lmCents(aN);
+            const toH = lmCents(hO) - lmCents(hN);
+            if (toA === 0 && toH === 0) {
+              const favTeam = hN <= aN ? homeLbl : awayLbl;
+              const favP = hN <= aN ? hN : aN;
+              mlRow = `<div><span class="lm-k">ML</span> ${esc(favTeam)} ${lmPrice(favP)} · no move</div>`;
+            } else {
+              const towardH = toH > 0 || (toH === 0 && toA < 0);
+              const side = towardH ? 'home' : 'away';
+              const team = towardH ? homeLbl : awayLbl;
+              const oP = towardH ? hO : aO;
+              const nP = towardH ? hN : aN;
+              const c = Math.abs(towardH ? toH : toA);
+              mlRow = `<div><span class="lm-k">ML</span> ${esc(team)} ${lmPrice(oP)} → ${lmPrice(nP)} · <b class="mv${hot(side)}">+${c}c toward ${esc(team)}</b></div>`;
+            }
+          } else if (isSoccer) {
+            const sideBits = (label, op, nw) => {
+              const txt = probMoveHtml(op, nw);
+              return txt ? `${esc(label)} ${txt}` : '';
+            };
+            const bits = [
+              sideBits(awayLbl, m.awayOpen, m.awayNow),
+              sideBits('Draw', m.tieOpen, m.tieNow),
+              sideBits(homeLbl, m.homeOpen, m.homeNow),
+            ].filter(Boolean).join(' · ');
+            if (bits) mlRow = `<div><span class="lm-k">ML</span> ${bits}</div>`;
+          }
+        }
 
-    const pills = (isMl || isSoccer)
-      ? [mlPill, totalPill, spreadPill].filter(Boolean)
-      : [spreadPill, totalPill, mlPill].filter(Boolean);
-    if (!pills.length) return '';
-    return `<div class="heat-lines" aria-label="Opening to current odds">${pills.join('')}</div>`;
+        const rows = (isMl || isSoccer)
+          ? [mlRow, totalRow, spreadRow].filter(Boolean)
+          : [spreadRow, totalRow, mlRow].filter(Boolean);
+        if (rows.length) {
+          return `<div class="line-move" title="Source: Kalshi"><span class="lm-h">Open → ${gameStarted(game) ? 'close' : 'now'} · Kalshi</span>${rows.join('')}</div>`;
+        }
+      }
+    }
+    if (window.LineMoves && typeof window.LineMoves.html === 'function') {
+      return window.LineMoves.html({ ...game, sides: board ? board.sides : [] }) || '';
+    }
+    return '';
   }
 
   function peakSquare(map) {
@@ -2561,9 +2595,12 @@
     return { sides, total: 0, cutoff, locked: cutoff != null && Date.now() >= cutoff, first: null };
   }
 
-  function countsHtml(game) {
+  function countsHtml(game, map) {
     const board = boardCounts(game) || zeroBoard(game);
-    if (!board) return '';
+    if (!board) {
+      const lm = heatLineMoveHtml(game, map, null);
+      return lm ? `<div class="heat-counts">${lm}</div>` : '';
+    }
     const left = board.sides[0];
     const right = board.sides[1];
     const tied = left && right && left.count === right.count;
@@ -2582,7 +2619,8 @@
     const first = board.first
       ? `<p class="first-take" title="${esc(new Date(board.first.ts).toLocaleString())}">First ping: <strong>take ${esc(board.first.take)}</strong>${firstAt ? ` · ${esc(firstAt)}` : ''}</p>`
       : '';
-    return `<div class="heat-counts"><div class="sides">${countSide(left, !tied, false, board.locked)}${countSide(right, false, false, board.locked)}</div>${pre}<div class="bar" aria-hidden="true"><span class="a" style="width:${leftPct}%"></span><span class="b" style="width:${rightPct}%"></span></div><p class="lean">${lean}</p>${first}</div>`;
+    const lineMove = heatLineMoveHtml(game, map, board);
+    return `<div class="heat-counts"><div class="sides">${countSide(left, !tied, false, board.locked)}${countSide(right, false, false, board.locked)}</div>${pre}<div class="bar" aria-hidden="true"><span class="a" style="width:${leftPct}%"></span><span class="b" style="width:${rightPct}%"></span></div><p class="lean">${lean}</p>${first}${lineMove}</div>`;
   }
 
   function tapeHtml(game) {
@@ -2640,7 +2678,6 @@
           <span>Book wins ${pct(map.pos)} of chance</span>
         </div>
       </div>
-      ${linesHtml(game, map)}
       <div class="heat-board">
         <div></div>${head}${body}
       </div>
@@ -2648,7 +2685,7 @@
         <div><span>Book’s best</span><b>${esc(bestText)}</b><strong class="up">${money(map.best && map.best.pl)}</strong></div>
         <div><span>Book’s worst</span><b>${esc(worstText)}</b><strong class="down">${money(map.worst && map.worst.pl)}</strong></div>
       </div>
-      ${countsHtml(game)}
+      ${countsHtml(game, map)}
       ${tapeHtml(game)}
       <div class="heat-foot">
         <button type="button" class="more heat-more">${open ? 'Hide scores' : 'Every score'}</button>
@@ -4072,6 +4109,10 @@
     renderDiamond();
     renderHeatSports();
     const games = tileGames();
+    if (window.LineMoves && typeof window.LineMoves.refresh === 'function') {
+      const missing = games.filter((g) => !(cacheRow(g) && cacheRow(g).kalshiLines));
+      if (missing.length) window.LineMoves.refresh(missing);
+    }
     const emptyHtml = `<div class="empty">${heat.heatSport === 'all' ? 'No heat maps for today’s slate yet.' : `No ${esc(heat.heatSport)} heat maps right now.`}</div>`;
     patchGrid(games, emptyHtml);
   }
@@ -4434,6 +4475,9 @@
   document.addEventListener('visibilitychange', wake);
   window.addEventListener('pageshow', wake);
   window.addEventListener('online', wake);
+  window.addEventListener('lines:ready', () => {
+    if (heatVisible()) queueRender();
+  });
   window.addEventListener('scroll', holdScroll, { passive: true });
   window.addEventListener('touchstart', holdScroll, { passive: true });
   window.addEventListener('touchmove', holdScroll, { passive: true });

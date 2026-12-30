@@ -1556,6 +1556,12 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
 .heat-counts .side .count { font-size: 18px; }
 .heat-counts .lean { margin-top: 2px; white-space: normal; }
 .heat-counts .first-take { margin-top: 2px; white-space: normal; }
+.heat-counts .line-move {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--line);
+}
+.heat-counts .line-move > div { white-space: normal; }
 
 .heat-tape {
   list-style: none;
