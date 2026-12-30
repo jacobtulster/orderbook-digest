@@ -1317,6 +1317,16 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
   margin: 0 0 10px;
 }
 
+.heat-sort .chip.rec-chip {
+  border-color: rgba(61, 222, 138, 0.35);
+}
+
+.heat-sort .chip.rec-chip.on {
+  background: rgba(61, 222, 138, 0.16);
+  border-color: rgba(61, 222, 138, 0.72);
+  color: #b7ffda;
+}
+
 .heat-tools {
   display: flex;
   flex-wrap: wrap;

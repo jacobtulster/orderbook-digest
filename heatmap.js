@@ -48,6 +48,7 @@
     liveCache: null,
     sort: 'close',
     heatSport: 'all',
+    onlyRecs: false,
     query: '',
     diamondSport: 'all',
     diamondPick: '',
@@ -3689,6 +3690,20 @@
     return out;
   }
 
+  function isRecommendedGame(game) {
+    if (!game || staleFinal(game)) return false;
+    const rating = heat.ratings.get(game.key);
+    if (!rating || !rating.countSide || rating.countScore == null || rating.countScore < 7) return false;
+    const map = pregameMap(game);
+    const fav = map && map.fav;
+    if (!fav || !fav.name || !fav.dog) return false;
+    const side = rating.countSide;
+    if (rating.heatSide === side && rating.heatScore != null && rating.heatScore >= 7) return true;
+    const edge = mlEdge(game);
+    if (edge && edge.side === side) return true;
+    return false;
+  }
+
   function ratingPairs(side) {
     const rows = [];
     const now = Date.now();
@@ -3899,7 +3914,8 @@
   }
 
   function tileGames() {
-    const games = listedGames();
+    let games = listedGames();
+    if (heat.onlyRecs) games = games.filter(isRecommendedGame);
     if (heat.heatSport === 'all') return games;
     return games.filter((game) => sportKey(game.sport) === heat.heatSport);
   }
@@ -4001,6 +4017,21 @@
       if (tools && typeof sortBar.insertBefore === 'function') sortBar.insertBefore(btn, tools);
       else if (typeof sortBar.appendChild === 'function') sortBar.appendChild(btn);
     }
+    let recBtn = sortBar.querySelector('[data-heat-recs]');
+    if (!recBtn) {
+      recBtn = document.createElement('button');
+      recBtn.type = 'button';
+      recBtn.className = 'chip rec-chip';
+      if (recBtn.dataset) recBtn.dataset.heatRecs = '1';
+      if (typeof recBtn.setAttribute === 'function') recBtn.setAttribute('data-heat-recs', '1');
+    }
+    const recCount = listedGames().filter(isRecommendedGame).length;
+    const recLabel = recCount > 0 ? `Recommendations (${recCount})` : 'Recommendations';
+    if (recBtn.textContent !== recLabel) recBtn.textContent = recLabel;
+    if (recBtn.classList && typeof recBtn.classList.toggle === 'function') recBtn.classList.toggle('on', heat.onlyRecs);
+    if (typeof recBtn.setAttribute === 'function') recBtn.setAttribute('aria-pressed', heat.onlyRecs ? 'true' : 'false');
+    if (tools && typeof sortBar.insertBefore === 'function') sortBar.insertBefore(recBtn, tools);
+    else if (typeof sortBar.appendChild === 'function') sortBar.appendChild(recBtn);
   }
 
   function renderHeatSports() {
@@ -4796,6 +4827,14 @@
       if (sport) {
         const next = sport.dataset.heatSport;
         heat.heatSport = heat.heatSport === next ? 'all' : next;
+        render(true);
+        return;
+      }
+      const recBtn = event.target.closest('[data-heat-recs]');
+      if (recBtn) {
+        heat.onlyRecs = !heat.onlyRecs;
+        recBtn.classList.toggle('on', heat.onlyRecs);
+        recBtn.setAttribute('aria-pressed', heat.onlyRecs ? 'true' : 'false');
         render(true);
         return;
       }
