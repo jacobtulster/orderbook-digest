@@ -205,6 +205,120 @@ def parse_book_exposure(books):
     }
 
 
+def eval_pl_at_margin(books, margin_home):
+    pl = 0.0
+    for b in books or []:
+        kind = b.get("kind")
+        side = b.get("side")
+        hy = float(b.get("houseYes") or 0)
+        hn = float(b.get("houseNo") or 0)
+        if kind == "ml":
+            if side == "home":
+                pl += hy if margin_home > 0 else hn
+            elif side == "away":
+                pl += hy if margin_home < 0 else hn
+            elif side == "tie":
+                pl += hy if margin_home == 0 else hn
+        elif kind == "spread":
+            st = b.get("strike")
+            if st is None:
+                continue
+            st = float(st)
+            if side == "home":
+                pl += hy if margin_home > st else hn
+            elif side == "away":
+                pl += hy if (-margin_home) > st else hn
+    return pl
+
+
+def compute_heat_rating(books, sport, kalshi_lines):
+    if not books:
+        return {"heatSide": "", "heatScore": 0, "aligned": False, "beyond": 0, "close": None, "dog": 0}
+    is_soccer = norm_sport(sport) == "SOCCER"
+    kl = kalshi_lines if isinstance(kalshi_lines, dict) else {}
+    sp = kl.get("spread") if isinstance(kl.get("spread"), dict) else {}
+    ml = kl.get("ml") if isinstance(kl.get("ml"), dict) else {}
+    home_sp = sp.get("homeNow")
+    fav_side = None
+    if home_sp is not None and float(home_sp) != 0:
+        fav_side = "home" if float(home_sp) < 0 else "away"
+        line = abs(float(home_sp))
+    else:
+        hp = ml.get("homeNow")
+        ap = ml.get("awayNow")
+        if hp is not None and ap is not None:
+            fav_side = "home" if float(hp) >= float(ap) else "away"
+        else:
+            ml_h = [float(b.get("last") or 0) for b in books if b.get("kind") == "ml" and b.get("side") == "home" and float(b.get("last") or 0) > 0]
+            ml_a = [float(b.get("last") or 0) for b in books if b.get("kind") == "ml" and b.get("side") == "away" and float(b.get("last") or 0) > 0]
+            avg_h = (sum(ml_h) / len(ml_h)) if ml_h else 0.5
+            avg_a = (sum(ml_a) / len(ml_a)) if ml_a else 0.5
+            fav_side = "home" if avg_h >= avg_a else "away"
+        line = 0.0
+    sign = 1 if fav_side == "home" else -1
+
+    if is_soccer:
+        beyond = eval_pl_at_margin(books, sign * 2) * 0.4 + eval_pl_at_margin(books, sign * 1) * 0.6
+        close = eval_pl_at_margin(books, 0)
+        dog = eval_pl_at_margin(books, -sign * 1)
+        fav = beyond
+        row_pls = [beyond, close, dog]
+    else:
+        cover_m = int(math.floor(line)) + 1
+        beyond = sum(eval_pl_at_margin(books, sign * (cover_m + k)) for k in (0, 2, 5)) / 3.0
+        if line >= 1:
+            hi_c = max(1, int(math.floor(line)))
+            ms = [1, max(1, hi_c // 2), hi_c]
+            close = sum(eval_pl_at_margin(books, sign * m) for m in ms) / len(ms)
+        else:
+            close = None
+        dog = sum(eval_pl_at_margin(books, -sign * m) for m in (1, 3, 7)) / 3.0
+        fav = beyond * 0.75 + (close if close is not None else beyond) * 0.25
+        row_pls = [beyond, close if close is not None else beyond, dog]
+
+    span = abs(dog) + abs(fav)
+    if span <= 0 or dog == fav:
+        return {"heatSide": "", "heatScore": 0, "aligned": False, "beyond": round(beyond), "close": round(close) if close is not None else None, "dog": round(dog)}
+    peak = max(abs(x) for x in row_pls if x is not None) or 1.0
+    if dog > fav:
+        side = "DOG"
+        steep = (close is not None) and (dog > close) and (close > beyond)
+        if not steep:
+            raw = min(0.6, (dog - fav) / span)
+        else:
+            lift = min(1.0, (dog - close) / peak)
+            st = min(1.0, (close - beyond) / peak / 0.18)
+            raw = min(1.0, 0.4 * lift + 0.6 * st)
+    else:
+        side = "FAV"
+        steep = (close is not None) and (beyond > close) and (close > dog)
+        if not steep:
+            raw = min(0.5, (fav - dog) / span)
+        else:
+            cov = min(1.0, (beyond - close) / peak / 0.35)
+            dg = min(1.0, (close - dog) / peak / 0.5)
+            raw = min(1.0, 0.6 * cov + 0.4 * dg)
+    score = max(0, min(10, round(raw * 10)))
+    best_pl = max(row_pls)
+    worst_pl = min(row_pls)
+    best_r = row_pls.index(best_pl)
+    worst_r = row_pls.index(worst_pl)
+    aligned = (best_pl > 0 and worst_pl < 0) and (
+        (side == "FAV" and best_r == 0 and worst_r == 2)
+        or (side == "DOG" and worst_r == 0 and best_r == 2)
+    )
+    if not aligned:
+        score = min(score, 6)
+    return {
+        "heatSide": side,
+        "heatScore": int(score),
+        "aligned": aligned,
+        "beyond": round(beyond),
+        "close": round(close) if close is not None else None,
+        "dog": round(dog),
+    }
+
+
 def extract_line_info(kalshi_lines, exp):
     kl = kalshi_lines if isinstance(kalshi_lines, dict) else {}
     sp = kl.get("spread") if isinstance(kl.get("spread"), dict) else {}
@@ -845,6 +959,7 @@ def main():
         signal = " · ".join(parts) if parts else "Thin book / waiting for flow"
 
         kl_sp = ((g.get("kalshiLines") or {}).get("spread") or {})
+        hr = compute_heat_rating(raw_books, g.get("sport"), g.get("kalshiLines"))
         out_games[key] = {
             "archetype": archetype,
             "lean": lean,
@@ -858,6 +973,8 @@ def main():
             "dollars": round(exp["dollars"]),
             "houseSkewPct": round(house_skew_dog, 3),
             "houseNeed": house_need_side,
+            "heatSide": hr["heatSide"],
+            "heatScore": hr["heatScore"],
             "houseAwayPl": round(exp["awayPl"]),
             "houseHomePl": round(exp["homePl"]),
             "awayTeam": away,

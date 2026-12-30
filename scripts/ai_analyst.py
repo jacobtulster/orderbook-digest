@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(__file__))
-from pattern_engine import group_pings, halves, load_live_pings, match_pings_for_game
+from pattern_engine import compute_heat_rating, group_pings, halves, load_live_pings, match_pings_for_game
 
 HEAT_API_URL = os.environ.get("HEAT_API_URL", "").strip().rstrip("/")
 HEAT_WRITE_TOKEN = os.environ.get("HEAT_WRITE_TOKEN", "").strip()
@@ -41,7 +41,8 @@ SYSTEM_INSTRUCTION = (
     "All analysis is strictly PREGAME ONLY (opening-to-current pregame lines before tipoff). Never reference live scores or in-game live line drops. "
     "Read `pingsSummary` and `lineMoveSummary` verbatim—NEVER swap which team owns the pings. Shorter American odds (+182→+160 or -125→-141) mean positive steam TOWARD that team; longer odds (+153→+174) mean drifting AGAINST. When #1 Pings AND #2 Line Movement both align on Team A while #3 Heat Map favors Team B, #1 + #2 outrank #3: back Team A (6-8/10) and have Skeptic flag the opposing heat-map exposure. "
     "Follow `heatMapSummary` and `pillarScoreboard` verbatim—NEVER contradict which team the house/heat map wants, and NEVER pick a side that opposes BOTH strong #1 Pings AND #3 Heat Map. When #1 Strong Pings + #3 Strong Heat Map align on Team A while #2 Line Move mildly favors Team B, back Team A at 8/10 (Skeptic flags the mild steam headwind). When #1 Strong Pings + #2 Line Move align on Team A while #3 Heat Map opposes, back Team A at 6-7/10 (Skeptic flags the opposing heat map). "
-    "Your `pick` and `side` MUST match the exact team recommended in your `verdict`—never output one team in `pick` and the opposite team in `verdict`."
+    "Your `pick` and `side` MUST match the exact team recommended in your `verdict`—never output one team in `pick` and the opposite team in `verdict`. "
+    "Use the exact `heatMapRating` (matching the card's Heat map FAV/DOG X/10 chip) and `formulaGuide` (Open→Close + Heat map X/10 + Pings boost) as your scoring anchor; you may adjust by at most ±1 based on k-NN/Playbook context."
 )
 
 RESPONSE_SCHEMA = {
@@ -304,13 +305,161 @@ def _heat_side_info(game, pat):
     return away_t, home_t, house_need, skew, dollars, away_pl, home_pl, wanted_team, opposed_team
 
 
+def _resolve_heat_rating(game, pat):
+    hs = str((pat or {}).get("heatSide") or "").upper()
+    sc = (pat or {}).get("heatScore")
+    if hs in ("FAV", "DOG") and sc is not None:
+        return hs, int(sc)
+    books = (game or {}).get("pregameBooks") or (game or {}).get("books") or []
+    hr = compute_heat_rating(books, (game or {}).get("sport"), (game or {}).get("kalshiLines"))
+    return hr["heatSide"], int(hr["heatScore"])
+
+
+def compute_3part_guide(game, pat):
+    away_t, home_t, house_need, skew, dollars, away_pl, home_pl, wanted_team, opposed_team = _heat_side_info(game, pat)
+    fav_t = (pat or {}).get("favTeam") or ""
+    dog_t = (pat or {}).get("dogTeam") or ""
+    kl = (game or {}).get("kalshiLines") or {}
+    sp = kl.get("spread") or {}
+    ml = kl.get("ml") or {}
+
+    if fav_t == away_t or (not fav_t and sp.get("homeNow") is not None and float(sp["homeNow"]) > 0):
+        fav_side, dog_side = "away", "home"
+        fav_name, dog_name = away_t, home_t
+    else:
+        fav_side, dog_side = "home", "away"
+        fav_name, dog_name = home_t, away_t
+
+    heat_side, heat_score = _resolve_heat_rating(game, pat)
+    ap = int((pat or {}).get("awayPings") or 0)
+    hp = int((pat or {}).get("homePings") or 0)
+    pre_a = int((pat or {}).get("pre1hAway") or 0)
+    pre_h = int((pat or {}).get("pre1hHome") or 0)
+
+    role_scores = {}
+    role_breakdowns = {}
+    for role, rside, rteam in (("FAV", fav_side, fav_name), ("DOG", dog_side, dog_name)):
+        # 1. Heat map X/10
+        if heat_score <= 0 or heat_side not in ("FAV", "DOG"):
+            heat_pts = 2.5
+        elif heat_side == role:
+            heat_pts = heat_score * 0.55
+            if abs(skew) >= 0.45 and heat_score in (5, 6):
+                heat_pts += 0.75
+        else:
+            heat_pts = max(0.5, 4.0 - heat_score * 0.35)
+
+        # 2. Open-to-Close line movement
+        sp_toward = 0.0
+        if sp.get("homeOpen") is not None and sp.get("homeNow") is not None:
+            home_shift = -(float(sp["homeNow"]) - float(sp["homeOpen"]))
+            sp_toward = home_shift if rside == "home" else -home_shift
+        ml_toward = 0.0
+        ok, nk = ("homeOpen", "homeNow") if rside == "home" else ("awayOpen", "awayNow")
+        if ml.get(ok) is not None and ml.get(nk) is not None:
+            ml_toward = float(ml[nk]) - float(ml[ok])
+
+        if role == "FAV":
+            if sp_toward >= 1.0 or ml_toward >= 0.04:
+                line_pts = 2.5
+            elif sp_toward >= 0.5 or ml_toward >= 0.02:
+                line_pts = 2.0
+            elif sp_toward <= -2.0:
+                line_pts = -2.0
+            elif sp_toward <= -0.5 or ml_toward <= -0.02:
+                line_pts = -1.5
+            else:
+                line_pts = 0.0
+        else:
+            if sp_toward >= 1.0 or ml_toward >= 0.04:
+                line_pts = 2.5
+            elif sp_toward >= 0.5 or ml_toward >= 0.02:
+                line_pts = 2.0
+            elif sp_toward <= -2.0:
+                line_pts = -1.5
+            elif sp_toward <= -0.5 or ml_toward <= -0.02:
+                line_pts = -0.5
+            else:
+                line_pts = 1.0
+
+        # 3. Pings boost
+        pick_p = ap if rside == "away" else hp
+        opp_p = hp if rside == "away" else ap
+        pre_pick = pre_a if rside == "away" else pre_h
+        gap = pick_p - opp_p
+        if gap >= 10:
+            ping_pts = 4.0
+        elif gap >= 6 or (gap >= 4 and pre_pick >= 2):
+            ping_pts = 3.5
+        elif gap >= 4 or (pick_p >= 5 and pick_p >= opp_p * 2):
+            ping_pts = 3.0
+        elif gap == 3:
+            ping_pts = 2.5 if pre_pick >= 2 else 2.0
+        elif gap in (1, 2):
+            ping_pts = 1.0 if pre_pick >= 1 else 0.5
+        elif gap == 0:
+            ping_pts = 0.0
+        else:
+            ping_pts = -3.5
+
+        raw_total = heat_pts + line_pts + ping_pts
+        score = max(1, min(10, round(raw_total)))
+        role_scores[role] = score
+        role_breakdowns[role] = (raw_total, heat_pts, line_pts, ping_pts)
+
+    top_role = "DOG" if role_scores["DOG"] >= role_scores["FAV"] else "FAV"
+    top_raw = role_breakdowns[top_role][0]
+    top_score = role_scores[top_role]
+    top_side = dog_side if top_role == "DOG" else fav_side
+    top_team = dog_name if top_role == "DOG" else fav_name
+    other_role = "FAV" if top_role == "DOG" else "DOG"
+    _, h_p, l_p, p_p = role_breakdowns[top_role]
+
+    if top_raw < 4.5 or (top_score <= 4):
+        target_role = "PASS"
+        target_side = "pass"
+        target_team = "Pass"
+        target_score = min(top_score, 4)
+        summary = (
+            f"Heat {heat_side or 'NONE'} {heat_score}/10 | "
+            f"Best side {top_team} ({top_role}) raw={top_raw:.1f} -> {target_score}/10 "
+            f"(heat {h_p:+.1f}, line {l_p:+.1f}, pings {p_p:+.1f}) => PASS ({target_score}/10)"
+        )
+    else:
+        target_role = top_role
+        target_side = top_side
+        target_team = top_team
+        target_score = top_score
+        summary = (
+            f"Heat {heat_side or 'NONE'} {heat_score}/10 | "
+            f"Target: {target_team} ({target_role}) {target_score}/10 "
+            f"[heat {h_p:+.1f} + line {l_p:+.1f} + pings {p_p:+.1f} = {top_raw:.1f}] "
+            f"vs {other_role} {role_scores[other_role]}/10"
+        )
+
+    return {
+        "heatSide": heat_side,
+        "heatScore": heat_score,
+        "favScore": role_scores["FAV"],
+        "dogScore": role_scores["DOG"],
+        "scoresBySide": {fav_side: role_scores["FAV"], dog_side: role_scores["DOG"]},
+        "targetRole": target_role,
+        "targetSide": target_side,
+        "targetTeam": target_team,
+        "targetScore": target_score,
+        "summary": summary,
+    }
+
+
 def build_heatmap_summary(game, pat):
     away_t, home_t, house_need, skew, dollars, away_pl, home_pl, wanted_team, opposed_team = _heat_side_info(game, pat)
+    heat_side, heat_score = _resolve_heat_rating(game, pat)
+    chip_txt = f"Heat map rating: {heat_side} {heat_score}/10" if (heat_side and heat_score > 0) else "Heat map rating: BALANCED 0/10"
     if not pat or abs(skew) < 0.08 or not wanted_team:
-        return f"BALANCED HEAT MAP (${dollars:,.0f} handle, {abs(skew)*100:.0f}% skew — no strong house side)"
+        return f"{chip_txt} — BALANCED (${dollars:,.0f} handle, {abs(skew)*100:.0f}% skew — no strong house side)"
     strength = "STRONG " if abs(skew) >= 0.25 else ""
     return (
-        f"{strength}HEAT MAP FOR {wanted_team} ({house_need}): House wants {wanted_team} "
+        f"{chip_txt} — {strength}FOR {wanted_team} ({house_need}): House wants {wanted_team} "
         f"({abs(skew)*100:.0f}% skew on ${dollars:,.0f}; {home_t} P/L ${home_pl:+,.0f}, {away_t} P/L ${away_pl:+,.0f}). "
         f"Heat map OPPOSES {opposed_team}."
     )
@@ -580,6 +729,13 @@ def apply_confidence_guardrails(conf, norm_side, pat, game):
                 conf = min(conf, 5)
             else:
                 conf = min(conf, 6)
+
+    # Anchor confidence within +/-1 of the deterministic 3-part formula guide for the picked side.
+    if game is not None:
+        guide = compute_3part_guide(game, pat)
+        anchor = guide["scoresBySide"].get(norm_side)
+        if anchor is not None:
+            conf = max(anchor - 1, min(anchor + 1, conf))
     return max(1, min(10, int(conf)))
 
 
@@ -590,6 +746,7 @@ def build_prompt_batch(batch):
         sp = kl.get("spread") or {}
         ml = kl.get("ml") or {}
         tot = kl.get("total") or {}
+        guide = compute_3part_guide(g, pat)
         items.append({
             "key": g["key"],
             "sport": g.get("sport"),
@@ -612,6 +769,8 @@ def build_prompt_batch(batch):
                 "openAmerican": prob_to_american(ml.get("homeOpen")),
                 "nowAmerican": prob_to_american(ml.get("homeNow")),
             },
+            "heatMapRating": f"{guide['heatSide']} {guide['heatScore']}/10" if guide["heatSide"] and guide["heatScore"] > 0 else "BALANCED 0/10",
+            "formulaGuide": guide["summary"],
             "pingsSummary": build_pings_summary(g, pat),
             "lineMoveSummary": build_line_move_summary(g, pat),
             "heatMapSummary": build_heatmap_summary(g, pat),

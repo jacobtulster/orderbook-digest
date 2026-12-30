@@ -3,6 +3,12 @@
   "updatedAt": "2026-12-30",
   "rules": [
     {
+      "id": "heatmap_x_of_10_formula",
+      "scope": "ALL",
+      "weight": "high",
+      "rule": "EXACT 3-PART FORMULA ANCHOR: Score every game directly from (1) Open-to-Close line movement (toward FAV for favorites, toward DOG or frozen for underdogs), (2) the Heat Map card's exact FAV/DOG X/10 rating (`heatMapRating`), and (3) Orderbook Pings boost (with hard penalty when opposing pings lead). Treat `formulaGuide` as the baseline anchor—stay within ±1 of it using k-NN/Playbook context."
+    },
+    {
       "id": "signal_priority_hierarchy",
       "scope": "ALL",
       "weight": "high",
