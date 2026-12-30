@@ -4,12 +4,6 @@ on:
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "heatmap.js"
-      - "scripts/heat_cache.py"
-      - ".github/workflows/heat.yml"
 
 permissions:
   contents: write
@@ -82,7 +76,7 @@ jobs:
           elapsed=$(( $(date +%s) - t0 ))
           echo "Pass 1 finished in ${elapsed}s"
 
-          if [[ -z "${HEAT_API_URL:-}" ]] && [[ "${GITHUB_EVENT_NAME}" == "schedule" || "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]] && (( elapsed < 120 )); then
+          if [[ "${GITHUB_EVENT_NAME}" == "schedule" || "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]] && (( elapsed < 120 )); then
             wait=$(( 135 - elapsed ))
             if (( wait < 30 )); then
               wait=30

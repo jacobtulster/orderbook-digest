@@ -4,6 +4,7 @@
   if (!C) return;
 
   const FEED = 'https://orderbook-pings.fly.dev';
+  const HEAT_API = 'https://orderbook-heat-api.payet1357.workers.dev';
   const GAMMA = 'https://gamma-api.polymarket.com';
   const POLY = 'https://data-api.polymarket.com/v2';
   const TRADE_MS = 30000;
@@ -242,8 +243,66 @@
     return hydrateBooks(game, row.books);
   }
 
+  async function loadHeatVersion(force = false) {
+    const now = Date.now();
+    if (!force && heat.version && now - (heat.versionAt || 0) < 2000) return heat.version;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const res = await fetch(`${HEAT_API}/version`, { cache: 'no-store', signal: controller.signal });
+      if (!res.ok) return null;
+      const ver = await res.json();
+      heat.version = ver;
+      heat.versionAt = Date.now();
+      return ver;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function fetchJsonWithEtag(url, lastEtag) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    try {
+      const headers = {};
+      if (lastEtag) headers['If-None-Match'] = lastEtag;
+      const res = await fetch(url, { cache: 'no-store', headers, signal: controller.signal });
+      if (res.status === 304) return { notModified: true, etag: lastEtag || '' };
+      if (!res.ok) throw new Error(`${res.status}`);
+      return {
+        notModified: false,
+        etag: res.headers.get('ETag') || '',
+        data: await res.json(),
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function loadLiveCache() {
-    if (heat.liveCache && await snapshotTag('heat/live.json') === heat.liveTag && heat.liveTag) {
+    try {
+      const ver = await loadHeatVersion();
+      if (ver && ver.liveEtag && heat.liveCache && heat.liveEtag === ver.liveEtag) {
+        return heat.liveCache;
+      }
+      if (!ver || ver.liveEtag || ver.liveAt) {
+        const res = await fetchJsonWithEtag(`${HEAT_API}/live.json`, heat.liveEtag);
+        if (res.notModified && heat.liveCache) return heat.liveCache;
+        const snap = res.data;
+        if (snap && snap.games) {
+          const nextAt = Date.parse(snap.updatedAt || '') || 0;
+          const bestAt = Date.parse((heat.liveCache && heat.liveCache.updatedAt) || '') || 0;
+          if (!heat.liveCache || nextAt >= bestAt) heat.liveCache = snap;
+          heat.liveEtag = res.etag || (ver && ver.liveEtag) || heat.liveEtag || '';
+          heat.liveSource = 'worker';
+          return heat.liveCache;
+        }
+      }
+    } catch { /* fall back to static heat/live.json */ }
+
+    if (heat.liveCache && heat.liveSource !== 'worker' && await snapshotTag('heat/live.json') === heat.liveTag && heat.liveTag) {
       return heat.liveCache;
     }
     try {
@@ -253,21 +312,45 @@
         const bestAt = Date.parse((heat.liveCache && heat.liveCache.updatedAt) || '') || 0;
         if (!heat.liveCache || nextAt >= bestAt) heat.liveCache = snap;
         heat.liveTag = await snapshotTag('heat/live.json') || heat.liveTag || snap.updatedAt || '1';
+        heat.liveSource = 'static';
       }
     } catch { /* live scores are optional until the publisher writes them */ }
     return heat.liveCache || null;
   }
 
   async function loadBookCache() {
-    if (heat.bookCache && heat.bookTag && await snapshotTag('heat/books.json') === heat.bookTag) {
+    try {
+      const ver = await loadHeatVersion();
+      if (ver && ver.booksEtag && heat.bookCache && heat.bookEtag === ver.booksEtag) {
+        return heat.bookCache;
+      }
+      if (!ver || ver.booksEtag || ver.booksAt) {
+        const res = await fetchJsonWithEtag(`${HEAT_API}/books.json`, heat.bookEtag);
+        if (res.notModified && heat.bookCache) return heat.bookCache;
+        const snap = res.data;
+        if (snap && Array.isArray(snap.games)) {
+          heat.bookCache = indexBooks(snap);
+          heat.bookEtag = res.etag || (ver && ver.booksEtag) || heat.bookEtag || '';
+          heat.bookSource = 'worker';
+          return snap;
+        }
+      }
+    } catch { /* fall back to static heat/books.json */ }
+
+    if (heat.bookCache && heat.bookSource !== 'worker' && heat.bookTag && await snapshotTag('heat/books.json') === heat.bookTag) {
       return heat.bookCache;
     }
     try {
       const snap = await getJson('heat/books.json', 2, 'no-cache');
       if (snap && Array.isArray(snap.games)) {
-        heat.bookCache = indexBooks(snap);
+        const nextAt = Date.parse(snap.updatedAt || '') || 0;
+        const bestAt = Date.parse((heat.bookCache && heat.bookCache.updatedAt) || '') || 0;
+        if (!heat.bookCache || nextAt >= bestAt) {
+          heat.bookCache = indexBooks(snap);
+          heat.bookSource = 'static';
+        }
         heat.bookTag = await snapshotTag('heat/books.json') || snap.updatedAt || '1';
-        return snap;
+        return heat.bookCache;
       }
     } catch { /* cache is optional away from the local server */ }
     return heat.bookCache || null;
@@ -4473,10 +4556,40 @@
     refreshScores().catch(() => {});
   }
 
+  function connectHeatStream() {
+    if (heat.es || typeof EventSource !== 'function') return;
+    try {
+      const es = new EventSource(`${FEED}/events`);
+      heat.es = es;
+      let streamBusy = false;
+      let streamQueued = false;
+      const onUpdate = () => {
+        heat.versionAt = 0;
+        if (streamBusy) {
+          streamQueued = true;
+          return;
+        }
+        streamBusy = true;
+        paintFromCache()
+          .catch(() => {})
+          .finally(() => {
+            streamBusy = false;
+            if (streamQueued) {
+              streamQueued = false;
+              onUpdate();
+            }
+          });
+      };
+      es.addEventListener('heat', onUpdate);
+      es.addEventListener('live', onUpdate);
+    } catch { /* EventSource optional; intervals remain as safety net */ }
+  }
+
   function startHeat() {
     if (heat.started) return;
     heat.started = true;
     boot();
+    connectHeatStream();
   }
 
   window.heatTab = {

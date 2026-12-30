@@ -81,7 +81,7 @@ _lock = threading.Lock()
 _publish_lock = threading.Lock()
 _kalshi_rl_lock = threading.Lock()
 _kalshi_next_at = 0.0
-_kalshi_gap = 0.24
+_kalshi_gap = 0.12
 _kalshi_last_429_log = 0.0
 
 
@@ -120,7 +120,7 @@ def _kalshi_note_headers(headers):
 def _kalshi_note_ok():
     global _kalshi_gap
     with _kalshi_rl_lock:
-        _kalshi_gap = max(0.22, _kalshi_gap - 0.0005)
+        _kalshi_gap = max(0.10, _kalshi_gap - 0.001)
 
 
 def _kalshi_note_429(wait):
