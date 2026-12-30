@@ -12,7 +12,7 @@
       "id": "dog_line_movement",
       "scope": "ALL",
       "weight": "high",
-      "rule": "Line-movement calibration for underdogs: historically, underdogs perform BEST when the spread/ML is basically frozen or moving toward the underdog (9-10/10 conviction when paired with aligned Pings + Heat Map). When the spread/ML moves heavily AGAINST the underdog (toward the favorite, e.g. -5 to -7+ pts), that is a real Skeptic headwind: explicitly flag it in Skeptic and trim confidence modestly (e.g. 7-8/10 instead of 9-10/10), while STILL recommending the dog if BOTH Pings and Heat Map overwhelmingly align. On weaker or single-signal dog spots, heavy steam against the dog should tip the call to Pass."
+      "rule": "Underdog edge calibration: when an underdog has line movement moving TOWARD the underdog (or basically frozen) AND a nice heat map for the underdog covering (books lose money if the favorite covers and win money if the underdog wins/covers), that strongly supports recommending the underdog. On underdog plays, Skeptic MUST specifically check whether the underdog has orderbook pings backing it: aligned DOG pings confirm a max-conviction play (9-10/10), zero pings warrant flagging the lack of ping confirmation and moderating confidence (6-7/10), and opposing FAV pings are a serious conflict. Conversely, when the spread/ML moves heavily AGAINST the underdog (toward the favorite, e.g. -5 to -7+ pts), Skeptic flags that line-movement headwind and trims confidence modestly (e.g. 7-8/10 instead of 9-10/10) while STILL recommending the dog if BOTH Pings and Heat Map overwhelmingly align; on weaker/single-signal dog spots, heavy steam against the dog should tip the call to Pass."
     },
     {
       "id": "fav_line_and_heat_map",
