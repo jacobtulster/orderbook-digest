@@ -59,6 +59,9 @@
     aiCache: null,
     aiEtag: '',
     intelOpen: new Set(),
+    learningCache: null,
+    learningEtag: '',
+    brainOpen: false,
   };
 
   const US_LEAGUES = [
@@ -397,6 +400,88 @@
       }
     } catch { /* AI opinions optional until GEMINI_API_KEY is configured */ }
     return heat.aiCache || null;
+  }
+
+  async function loadLearningCache() {
+    try {
+      const ver = await loadHeatVersion();
+      if (ver && !ver.learningEtag && !ver.learningAt) return heat.learningCache || null;
+      if (ver && ver.learningEtag && heat.learningCache && heat.learningEtag === ver.learningEtag) {
+        return heat.learningCache;
+      }
+      const res = await fetchJsonWithEtag(`${HEAT_API}/learning.json`, heat.learningEtag);
+      if (res.notModified && heat.learningCache) return heat.learningCache;
+      if (res.data && typeof res.data === 'object') {
+        const changed = heat.learningEtag !== (res.etag || '') || !heat.learningCache;
+        heat.learningCache = res.data;
+        heat.learningEtag = res.etag || (ver && ver.learningEtag) || '';
+        if (changed && heatVisible()) queueRender();
+      }
+    } catch { /* learning optional until generated */ }
+    return heat.learningCache || null;
+  }
+
+  function renderBrain() {
+    if (!grid || !grid.parentNode) return;
+    let el = document.getElementById('heatBrain');
+    const L = heat.learningCache;
+    if (!L) {
+      if (el) el.hidden = true;
+      return;
+    }
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'heatBrain';
+      el.className = 'heat-brain';
+      el.addEventListener('click', (event) => {
+        if (!event.target.closest('.brain-bar')) return;
+        heat.brainOpen = !heat.brainOpen;
+        renderBrain();
+      });
+      grid.parentNode.insertBefore(el, grid);
+    }
+    el.hidden = false;
+    const ar = L.aiRecord || {};
+    const hs = L.heatStats || {};
+    const hn = hs.houseNeed || {};
+    const rules = Array.isArray(L.rules) ? L.rules : [];
+    const lessons = Array.isArray(L.recentLessons) ? L.recentLessons : [];
+    const recents = Array.isArray(L.recentGraded) && L.recentGraded.length
+      ? L.recentGraded
+      : (Array.isArray(L.recentHeatGraded) ? L.recentHeatGraded : []);
+
+    const aiTxt = ar.decided > 0
+      ? `<b>${ar.wins}-${ar.losses}</b> (${Math.round(ar.winPct || 0)}% · ${Number(ar.roiPct) >= 0 ? '+' : ''}${Number(ar.roiPct).toFixed(1)}%)`
+      : 'Pending finals';
+    const hnTxt = hn.decided > 0
+      ? `<b>${hn.wins}-${hn.losses}</b> (${Math.round(hn.winPct || 0)}%)`
+      : '—';
+
+    let drawer = '';
+    if (heat.brainOpen) {
+      const noteHtml = L.calibrationNote ? `<div class="brain-note">${esc(L.calibrationNote)}</div>` : '';
+      const rulesHtml = rules.length
+        ? `<div class="brain-sec"><h4>Learned Playbook (${rules.length})</h4><div class="brain-rules">${rules.map((r, i) => `<div class="brain-rule"><span class="brain-scope ${r.weight === 'high' ? 'hi' : ''}">${esc(r.scope || 'ALL')}</span><div><b>${i + 1}. ${esc(r.rule || '')}</b><small>${esc(r.evidence || '')}</small></div></div>`).join('')}</div></div>`
+        : '';
+      const lessonsHtml = lessons.length
+        ? `<div class="brain-sec"><h4>Latest Post-Game Lessons</h4><ul class="brain-lessons">${lessons.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`
+        : '';
+      const recHtml = recents.length
+        ? `<div class="brain-sec"><h4>Recent Graded (${L.recentGraded && L.recentGraded.length ? 'AI' : 'Heat Map'})</h4><div class="brain-recents">${recents.slice(0, 6).map((g) => {
+          const res = g.aiResult || g.houseResult || 'P';
+          const cls = res === 'W' ? 'w' : (res === 'L' ? 'l' : 'p');
+          const lbl = g.ai ? `${g.ai.pick || 'Pass'} (${g.ai.confidence || '—'}/10)` : `House ${g.houseNeed || ''} · $${Math.round((Number(g.dollars) || 0) / 1000)}K`;
+          return `<div class="brain-rec"><span class="intel-wl ${cls}">${esc(res === 'PASS' ? '—' : res)}</span><span class="intel-am">${esc(pretty(g.matchup || ''))}</span><span class="intel-meta">${esc(g.score || '')} · ${esc(lbl)}</span></div>`;
+        }).join('')}</div></div>`
+        : '';
+      drawer = `<div class="brain-drawer">${noteHtml}${rulesHtml}${lessonsHtml}${recHtml}</div>`;
+    }
+    const bar = `<button type="button" class="brain-bar"><span class="brain-title">AI Brain</span><span class="brain-stat"><small>AI</small> ${aiTxt}</span><span class="brain-stat"><small>House edge</small> ${hnTxt}</span><span class="brain-stat"><small>Rules</small> <b>${rules.length}</b> ${heat.brainOpen ? '▴' : '▾'}</span></button>`;
+    const nextHtml = `${bar}${drawer}`;
+    if (el.dataset.sig !== nextHtml) {
+      el.dataset.sig = nextHtml;
+      el.innerHTML = nextHtml;
+    }
   }
 
   function intelHtml(game) {
@@ -4292,6 +4377,7 @@
 
   function render(force) {
     if (!grid) return;
+    renderBrain();
     if (!force && !heatVisible()) {
       if (note) note.textContent = heat.status;
       return;
@@ -4387,6 +4473,7 @@
     const liveSnap = await loadLiveCache();
     loadPatternsCache().catch(() => {});
     loadAiCache().catch(() => {});
+    loadLearningCache().catch(() => {});
     if (!snap) return false;
     const liveAt = (liveSnap && liveSnap.updatedAt) || '';
     if (heat.bookAt === snap.updatedAt && heat.primed.size) {

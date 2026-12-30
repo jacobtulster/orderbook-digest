@@ -215,13 +215,51 @@ def extract_text(interaction):
     return ""
 
 
-def call_gemini_batch(client, batch):
+def build_system_instruction(learning):
+    if not isinstance(learning, dict):
+        return SYSTEM_INSTRUCTION
+    parts = [SYSTEM_INSTRUCTION]
+    ai_rec = learning.get("aiRecord") or {}
+    hs = learning.get("heatStats") or {}
+    lines = []
+    if ai_rec.get("decided", 0) > 0:
+        lines.append(
+            f"- Your AI picks record: {ai_rec['wins']}-{ai_rec['losses']} "
+            f"({ai_rec['winPct']}%, est ROI {ai_rec['roiPct']:+.1f}%), {ai_rec.get('passes', 0)} passes."
+        )
+    hn = (hs.get("houseNeed") or {})
+    if hn.get("decided", 0) > 0:
+        lines.append(
+            f"- Heat-map house need: {hn['wins']}-{hn['losses']} ({hn['winPct']}%)"
+        )
+    hb = (hs.get("houseBig100k") or {})
+    if hb.get("decided", 0) > 0:
+        lines.append(
+            f"- Big handle (>=$100K) house need: {hb['wins']}-{hb['losses']} ({hb['winPct']}%)"
+        )
+    for arch, rec in (hs.get("byArchetype") or {}).items():
+        if rec.get("decided", 0) >= 3:
+            lines.append(f"- Archetype {arch} house need: {rec['wins']}-{rec['losses']} ({rec['winPct']}%)")
+    note = str(learning.get("calibrationNote") or "").strip()
+    if note:
+        lines.append(f"- Calibration note: {note}")
+    rules = learning.get("rules") or []
+    if rules:
+        lines.append("Learned rules (weight your confidence & Pass threshold accordingly):")
+        for idx, r in enumerate(rules[:12], 1):
+            lines.append(f"  {idx}. [{r.get('scope','ALL')}/{r.get('weight','med')}] {r.get('rule','')}")
+    if lines:
+        parts.append("\nLEARNED PLAYBOOK & CALIBRATION (from real finished games & heat maps):\n" + "\n".join(lines))
+    return "\n".join(parts)
+
+
+def call_gemini_batch(client, batch, sys_instruction):
     prompt = build_prompt_batch(batch)
     for attempt in range(3):
         try:
             interaction = client.interactions.create(
                 model=GEMINI_MODEL,
-                system_instruction=SYSTEM_INSTRUCTION,
+                system_instruction=sys_instruction,
                 input=prompt,
                 response_format={
                     "type": "text",
@@ -260,6 +298,9 @@ def main():
     pat_map = patterns_data.get("games") or {}
     prev_ai = r2_get_json("ai.json") or {}
     prev_games = prev_ai.get("games") or {}
+    learning = r2_get_json("learning.json") or {}
+    sys_instruction = build_system_instruction(learning)
+    print(f"[ai] loaded playbook: {len(learning.get('rules') or [])} rules, heatGraded={(learning.get('heatStats') or {}).get('total', 0)}", flush=True)
 
     now_dt = datetime.now(timezone.utc)
     now_iso = now_dt.isoformat()
@@ -295,7 +336,7 @@ def main():
     def run_chunk(chunk):
         time.sleep(0.5)
         t0 = time.time()
-        results = call_gemini_batch(client, [(g, pat, trig) for g, pat, trig, _ in chunk])
+        results = call_gemini_batch(client, [(g, pat, trig) for g, pat, trig, _ in chunk], sys_instruction)
         return chunk, results, time.time() - t0
 
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -303,14 +344,17 @@ def main():
         for fut in as_completed(futures):
             chunk, results, elapsed = fut.result()
             done_batches += 1
-            meta_by_key = {g["key"]: (trig, fp) for g, _, trig, fp in chunk}
+            meta_by_key = {g["key"]: (g, pat, trig, fp) for g, pat, trig, fp in chunk}
             added = 0
             for row in results:
                 k = row.get("key")
                 if not k or k not in meta_by_key:
                     continue
-                trig, fp = meta_by_key[k]
-                merged[k] = {
+                g_obj, pat_obj, trig, fp = meta_by_key[k]
+                state = (g_obj.get("live") or {}).get("state") or "pre"
+                prev_entry = prev_games.get(k) or {}
+                prev_pre = prev_entry.get("pregame") if isinstance(prev_entry.get("pregame"), dict) else None
+                entry = {
                     "side": str(row.get("side") or "pass"),
                     "pick": str(row.get("pick") or "Pass"),
                     "confidence": int(max(1, min(10, int(row.get("confidence") or 5)))),
@@ -321,6 +365,27 @@ def main():
                     "updatedAt": now_iso,
                     "fp": fp,
                 }
+                if state == "pre":
+                    kl_sp = ((g_obj.get("kalshiLines") or {}).get("spread") or {})
+                    entry["pregame"] = {
+                        "side": entry["side"],
+                        "pick": entry["pick"],
+                        "confidence": entry["confidence"],
+                        "hunter": entry["hunter"],
+                        "skeptic": entry["skeptic"],
+                        "verdict": entry["verdict"],
+                        "spreadHome": kl_sp.get("homeNow"),
+                        "dollars": (pat_obj or {}).get("dollars"),
+                        "houseNeed": (pat_obj or {}).get("houseNeed"),
+                        "houseSkewPct": (pat_obj or {}).get("houseSkewPct"),
+                        "archetype": (pat_obj or {}).get("archetype"),
+                        "pingTotal": (pat_obj or {}).get("pingTotal"),
+                        "pingSide": (pat_obj or {}).get("pingSide"),
+                        "capturedAt": now_iso,
+                    }
+                elif prev_pre:
+                    entry["pregame"] = prev_pre
+                merged[k] = entry
                 added += 1
                 updated += 1
             print(f"[ai] batch {done_batches}/{total_batches} -> +{added} games ({elapsed:.1f}s)", flush=True)

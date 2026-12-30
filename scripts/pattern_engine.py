@@ -671,12 +671,52 @@ def load_into_duckdb(history):
     return [dict(zip(cols, row)) for row in rows]
 
 
+def load_ledger_history(existing_arch_ids):
+    if not r2_enabled():
+        return []
+    ledger = r2_get_json_gz("state/ai_ledger.json.gz", auth=True)
+    if not isinstance(ledger, dict):
+        return []
+    rows = []
+    for key, h in (ledger.get("heatGraded") or {}).items():
+        if not isinstance(h, dict):
+            continue
+        if f"arch:{key}" in existing_arch_ids:
+            continue
+        if h.get("dogCovered") is None:
+            continue
+        skew = float(h.get("houseSkewPct") or 0.0)
+        spread_h = h.get("spreadHome")
+        line_str = f"home {float(spread_h):+g}" if spread_h is not None and abs(float(spread_h)) > 0 else "ML"
+        rows.append({
+            "id": f"heat:{key}",
+            "source": "ledger",
+            "date": str(h.get("date") or ""),
+            "sport": norm_sport(h.get("sport")),
+            "matchup": str(h.get("matchup") or key),
+            "line": line_str,
+            "spread_abs": round(float(h.get("spreadAbs") or 0.0), 2),
+            "ping_total": int(h.get("pingTotal") or 0),
+            "ping_share": 0.5,
+            "pre_share": 0.5,
+            "ping_side": str(h.get("pingSide") or h.get("houseNeed") or "DOG"),
+            "house_skew": round(skew, 4),
+            "agreement": 1.0 if skew > 0.05 else (-1.0 if skew < -0.05 else 0.0),
+            "line_move": round(float(h.get("lineMoveFav") or 0.0), 2),
+            "log_dollars": round(math.log10(max(float(h.get("dollars") or 1.0), 1.0)), 3),
+            "dog_covered": 1 if h.get("dogCovered") == 1 else 0,
+        })
+    return rows
+
+
 def main():
     roi_hist = load_roi_history()
     arch_hist = load_archive_history()
-    history = load_into_duckdb(roi_hist + arch_hist)
+    arch_ids = {r["id"] for r in arch_hist}
+    ledger_hist = load_ledger_history(arch_ids)
+    history = load_into_duckdb(roi_hist + arch_hist + ledger_hist)
     history_total = len(history)
-    print(f"[patterns] history pool: {len(roi_hist)} roi + {len(arch_hist)} archive = {history_total} graded", flush=True)
+    print(f"[patterns] history pool: {len(roi_hist)} roi + {len(arch_hist)} archive + {len(ledger_hist)} heat-ledger = {history_total} graded", flush=True)
 
     books_data = load_live_books()
     games = books_data.get("games") or []
