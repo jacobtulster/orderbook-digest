@@ -12,7 +12,16 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(__file__))
-from pattern_engine import extract_line_info, norm_sport, parse_book_exposure
+from pattern_engine import (
+    compute_heat_rating,
+    extract_line_info,
+    group_pings,
+    halves,
+    load_live_pings,
+    match_pings_for_game,
+    norm_sport,
+    parse_book_exposure,
+)
 
 HEAT_API_URL = os.environ.get("HEAT_API_URL", "").strip().rstrip("/")
 HEAT_WRITE_TOKEN = os.environ.get("HEAT_WRITE_TOKEN", "").strip()
@@ -125,6 +134,133 @@ def bucket_record(results):
     p = wins / decided if decided else 0.5
     roi_pct = round((p * (100.0 / 110.0) - (1.0 - p)) * 100.0, 1) if decided else 0.0
     return {"wins": wins, "losses": losses, "pushes": pushes, "decided": decided, "winPct": win_pct, "roiPct": roi_pct}
+
+
+def ping_lead_10(lead, trail):
+    if lead <= trail:
+        return 0
+    if trail <= 0 or lead >= trail * 2:
+        return 10
+    return 7
+
+
+def detect_recommendation(g, pat, raw_books, li, exp, ping_groups, now_iso=""):
+    key = g.get("key")
+    if not key:
+        return None
+    fav_side = li["favSide"]
+    dog_side = "away" if fav_side == "home" else "home"
+    away_t, home_t = halves(g.get("matchup") or "")
+
+    ap_live, hp_live = 0, 0
+    if ping_groups:
+        ap_live, hp_live, _, _, _ = match_pings_for_game(g, ping_groups)
+    ap_pat = int((pat or {}).get("awayPings") or 0)
+    hp_pat = int((pat or {}).get("homePings") or 0)
+    if (ap_live + hp_live) >= (ap_pat + hp_pat) and (ap_live + hp_live) > 0:
+        ap, hp = int(ap_live), int(hp_live)
+    else:
+        ap, hp = ap_pat, hp_pat
+
+    dog_p = ap if dog_side == "away" else hp
+    fav_p = hp if dog_side == "away" else ap
+    if dog_p > fav_p:
+        count_side = "DOG"
+    elif fav_p > dog_p:
+        count_side = "FAV"
+    else:
+        return None
+    count_score = ping_lead_10(max(dog_p, fav_p), min(dog_p, fav_p))
+    if count_score < 7:
+        return None
+
+    hr = compute_heat_rating(raw_books, g.get("sport"), g.get("kalshiLines"))
+    heat_side = hr.get("heatSide") or ""
+    heat_score = int(hr.get("heatScore") or 0)
+
+    fav_pl = float(exp["homePl"] if fav_side == "home" else exp["awayPl"])
+    dog_pl = float(exp["awayPl"] if fav_side == "home" else exp["homePl"])
+    ml_edge_side = "FAV" if (fav_pl - dog_pl) >= 375000 else ""
+
+    if not ((heat_side == count_side and heat_score >= 7) or (ml_edge_side == count_side)):
+        return None
+
+    sport_u = norm_sport(g.get("sport"))
+    sp_home = li.get("spreadHome")
+    if sport_u in ("NHL", "MLB") or sp_home is None or abs(float(sp_home)) < 1e-6:
+        market = "ML"
+    else:
+        market = "SPREAD"
+
+    rec_team_side = dog_side if count_side == "DOG" else fav_side
+    pick_team = away_t if rec_team_side == "away" else home_t
+    return {
+        "key": key,
+        "sport": sport_u,
+        "matchup": g.get("matchup") or key,
+        "recSide": count_side,
+        "recTeamSide": rec_team_side,
+        "pickTeam": pick_team or rec_team_side,
+        "market": market,
+        "spreadHome": sp_home,
+        "countScore": count_score,
+        "heatScore": heat_score,
+        "heatSide": heat_side,
+        "dogPings": dog_p,
+        "favPings": fav_p,
+        "capturedAt": now_iso,
+    }
+
+
+def compute_rec_roi(rec_graded):
+    all_rows = list((rec_graded or {}).values())
+
+    def stats_for(rows):
+        b = bucket_record([r.get("result") for r in rows])
+        units = round(b["wins"] * (100.0 / 110.0) - b["losses"], 2)
+        return {**b, "units": units}
+
+    by_day_map = {}
+    for r in all_rows:
+        d = r.get("date") or ""
+        if not d:
+            continue
+        by_day_map.setdefault(d, []).append(r)
+
+    by_day = []
+    for d in sorted(by_day_map.keys(), reverse=True)[:60]:
+        d_rows = sorted(by_day_map[d], key=lambda x: (x.get("sport") or "", x.get("matchup") or ""))
+        dog_rows = [r for r in d_rows if r.get("recSide") == "DOG"]
+        fav_rows = [r for r in d_rows if r.get("recSide") == "FAV"]
+        by_day.append({
+            "date": d,
+            **stats_for(d_rows),
+            "dog": stats_for(dog_rows),
+            "fav": stats_for(fav_rows),
+            "games": [
+                {
+                    "key": r.get("key"),
+                    "sport": r.get("sport"),
+                    "matchup": r.get("matchup"),
+                    "score": r.get("score"),
+                    "recSide": r.get("recSide"),
+                    "pickTeam": r.get("pickTeam"),
+                    "market": r.get("market"),
+                    "spreadHome": r.get("spreadHome"),
+                    "countScore": r.get("countScore"),
+                    "heatScore": r.get("heatScore"),
+                    "result": r.get("result"),
+                }
+                for r in d_rows
+            ],
+        })
+
+    return {
+        "overall": stats_for(all_rows),
+        "dog": stats_for([r for r in all_rows if r.get("recSide") == "DOG"]),
+        "fav": stats_for([r for r in all_rows if r.get("recSide") == "FAV"]),
+        "byDay": by_day,
+    }
 
 
 def compute_scorecard(ledger):
@@ -283,16 +419,54 @@ def main():
 
     ledger = r2_get_json("state/ai_ledger.json.gz", auth=True)
     if not isinstance(ledger, dict):
-        ledger = {"graded": {}, "heatGraded": {}}
+        ledger = {"graded": {}, "heatGraded": {}, "recGraded": {}, "recSnapshots": {}}
     ledger.setdefault("graded", {})
     ledger.setdefault("heatGraded", {})
+    ledger.setdefault("recGraded", {})
+    ledger.setdefault("recSnapshots", {})
 
     playbook = r2_get_json("state/ai_playbook.json.gz", auth=True)
     if not isinstance(playbook, dict):
         playbook = {"rules": [], "recentLessons": [], "calibrationNote": "", "updatedAt": None, "gradedAtLastTrain": 0, "heatAtLastTrain": 0}
 
+    ping_groups = group_pings(load_live_pings())
     new_ai_rows = []
     new_heat_rows = []
+    new_rec_rows = []
+    new_rec_snaps = 0
+    active_keys = set()
+
+    # Pass 1: snapshot Recommendations for all active games (freeze once game starts)
+    for g in books.get("games") or []:
+        key = g.get("key")
+        if not key:
+            continue
+        active_keys.add(key)
+        live = live_map.get(key) or g.get("live") or {}
+        state = str(live.get("state") or "pre")
+        if state != "pre" and key in ledger["recSnapshots"]:
+            continue
+        raw_books = g.get("pregameBooks") or g.get("books") or []
+        if not raw_books:
+            continue
+        exp = parse_book_exposure(raw_books)
+        li = extract_line_info(g.get("kalshiLines"), exp)
+        rec = detect_recommendation(g, pat_map.get(key) or {}, raw_books, li, exp, ping_groups, now_iso=now_iso)
+        if rec:
+            ledger["recSnapshots"][key] = rec
+            new_rec_snaps += 1
+
+    # Prune stale ungraded snapshots older than 7 days that are no longer active
+    cutoff_ts = now_dt.timestamp() - 7 * 86400
+    for sk in list(ledger["recSnapshots"].keys()):
+        if sk in active_keys or sk in ledger["recGraded"]:
+            continue
+        cat = str((ledger["recSnapshots"][sk] or {}).get("capturedAt") or "")
+        try:
+            if cat and datetime.fromisoformat(cat.replace("Z", "+00:00")).timestamp() < cutoff_ts:
+                ledger["recSnapshots"].pop(sk, None)
+        except Exception:
+            pass
 
     for g in books.get("games") or []:
         key = g.get("key")
@@ -382,6 +556,22 @@ def main():
             ledger["heatGraded"][key] = hrow
             new_heat_rows.append(hrow)
 
+        # Grade Recommendations games (ML straight-up or SPREAD against frozen pregame spread)
+        if key not in ledger["recGraded"]:
+            rec = ledger["recSnapshots"].get(key) or detect_recommendation(g, pat, raw_books, li, exp, ping_groups, now_iso=now_iso)
+            if rec:
+                sp_for_grade = None if rec.get("market") == "ML" else rec.get("spreadHome")
+                rec_res = grade_side(rec.get("recTeamSide"), sa, sh, sp_for_grade)
+                rrow = {
+                    **rec,
+                    "date": date_s,
+                    "score": score_str,
+                    "result": rec_res,
+                    "gradedAt": now_iso,
+                }
+                ledger["recGraded"][key] = rrow
+                new_rec_rows.append(rrow)
+
         # Grade AI call (strictly preferring frozen pregame snapshot!)
         use_ai = pre_ai or (ai_entry if ai_entry.get("pick") else None)
         if use_ai and key not in ledger["graded"]:
@@ -424,11 +614,12 @@ def main():
     print(
         f"[learner] +{len(new_ai_rows)} AI graded (total {len(ledger['graded'])}), "
         f"+{len(new_heat_rows)} heat graded (total {len(ledger['heatGraded'])}), "
+        f"+{len(new_rec_rows)} recs graded (total {len(ledger['recGraded'])}, +{new_rec_snaps} snaps), "
         f"house={heat_stats['houseNeed']['wins']}-{heat_stats['houseNeed']['losses']} ({heat_stats['houseNeed']['winPct']}%)",
         flush=True,
     )
 
-    if new_ai_rows or new_heat_rows:
+    if new_ai_rows or new_heat_rows or new_rec_rows or new_rec_snaps > 0:
         r2_put("state/ai_ledger.json.gz", ledger)
 
     should_train = bool(GEMINI_API_KEY) and (
@@ -467,6 +658,9 @@ def main():
     recent_ai = sorted(ledger["graded"].values(), key=lambda r: r.get("gradedAt") or "", reverse=True)[:12]
     recent_heat = sorted(ledger["heatGraded"].values(), key=lambda r: float(r.get("dollars") or 0), reverse=True)[:12]
 
+    rec_roi = compute_rec_roi(ledger["recGraded"])
+    pending_recs = len([k for k in ledger["recSnapshots"] if k not in ledger["recGraded"]])
+
     learning_public = {
         "updatedAt": now_iso,
         "playbookUpdatedAt": playbook.get("updatedAt"),
@@ -475,6 +669,8 @@ def main():
         "byArchetype": by_arch,
         "byConfidence": by_conf,
         "heatStats": heat_stats,
+        "recRoi": rec_roi,
+        "pendingRecs": pending_recs,
         "calibrationNote": playbook.get("calibrationNote") or "",
         "rules": playbook.get("rules") or [],
         "recentLessons": playbook.get("recentLessons") or [],

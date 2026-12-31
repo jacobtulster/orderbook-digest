@@ -446,21 +446,55 @@
     const ar = L.aiRecord || {};
     const hs = L.heatStats || {};
     const hn = hs.houseNeed || {};
+    const rr = L.recRoi || {};
+    const rAll = rr.overall || {};
+    const rDog = rr.dog || {};
+    const rFav = rr.fav || {};
+    const byDay = Array.isArray(rr.byDay) ? rr.byDay : [];
     const rules = Array.isArray(L.rules) ? L.rules : [];
     const lessons = Array.isArray(L.recentLessons) ? L.recentLessons : [];
     const recents = Array.isArray(L.recentGraded) && L.recentGraded.length
       ? L.recentGraded
       : (Array.isArray(L.recentHeatGraded) ? L.recentHeatGraded : []);
 
+    const fmtUnits = (u) => `${Number(u) >= 0 ? '+' : ''}${Number(u || 0).toFixed(2)}u`;
+    const fmtRoi = (r) => `${Number(r) >= 0 ? '+' : ''}${Number(r || 0).toFixed(1)}%`;
+    const recRoiCls = Number(rAll.units || 0) < 0 ? 'down' : 'up';
+
     const aiTxt = ar.decided > 0
-      ? `<b>${ar.wins}-${ar.losses}</b> (${Math.round(ar.winPct || 0)}% · ${Number(ar.roiPct) >= 0 ? '+' : ''}${Number(ar.roiPct).toFixed(1)}%)`
+      ? `<b>${ar.wins}-${ar.losses}</b> (${Math.round(ar.winPct || 0)}% · ${fmtRoi(ar.roiPct)})`
       : 'Pending finals';
     const hnTxt = hn.decided > 0
       ? `<b>${hn.wins}-${hn.losses}</b> (${Math.round(hn.winPct || 0)}%)`
       : '—';
+    const recTxt = rAll.decided > 0
+      ? `<b>${rAll.wins}-${rAll.losses}</b> (<span class="${recRoiCls}">${fmtRoi(rAll.roiPct)} · ${fmtUnits(rAll.units)}</span>)`
+      : (L.pendingRecs > 0 ? `${L.pendingRecs} pending` : 'Pending finals');
+
+    const recSectionHtml = (compact = false) => {
+      if (!rAll.decided && !byDay.length && !L.pendingRecs) return '';
+      const splitParts = [];
+      if (rDog.decided > 0) splitParts.push(`DOG <b>${rDog.wins}-${rDog.losses}</b> (${fmtRoi(rDog.roiPct)})`);
+      if (rFav.decided > 0) splitParts.push(`FAV <b>${rFav.wins}-${rFav.losses}</b> (${fmtRoi(rFav.roiPct)})`);
+      if (L.pendingRecs > 0) splitParts.push(`${L.pendingRecs} pending`);
+      const summaryLine = rAll.decided > 0
+        ? `<div class="brain-rec-sum">Overall <b>${rAll.wins}-${rAll.losses}${rAll.pushes ? `-${rAll.pushes}` : ''}</b> (${Math.round(rAll.winPct || 0)}%) · <span class="${recRoiCls}">${fmtRoi(rAll.roiPct)} · ${fmtUnits(rAll.units)}</span>${splitParts.length ? ` · ${splitParts.join(' · ')}` : ''}</div>`
+        : `<div class="brain-rec-sum">${splitParts.join(' · ') || 'Waiting for finished games'}</div>`;
+      const dayRows = byDay.slice(0, compact ? 5 : 14).map((d) => {
+        const cls = Number(d.units || 0) < 0 ? 'down' : 'up';
+        const dDate = new Date(`${d.date}T12:00:00Z`).toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' });
+        const pills = (Array.isArray(d.games) ? d.games : []).map((gm) => {
+          const rc = gm.result === 'W' ? 'w' : (gm.result === 'L' ? 'l' : 'p');
+          return `<span class="rec-day-chip ${rc}" title="${esc(pretty(gm.matchup || ''))} (${esc(gm.score || '')})">${esc(gm.result)} ${esc(sideNick(gm.pickTeam || '', gm.sport || ''))} ${esc(gm.market || '')}</span>`;
+        }).join('');
+        return `<div class="brain-day"><div class="brain-day-head"><b>${esc(dDate)}</b><span>${d.wins}-${d.losses}${d.pushes ? `-${d.pushes}` : ''} (${Math.round(d.winPct || 0)}%)</span><span class="${cls}">${fmtRoi(d.roiPct)} · ${fmtUnits(d.units)}</span><small>DOG ${d.dog ? `${d.dog.wins}-${d.dog.losses}` : '0-0'} · FAV ${d.fav ? `${d.fav.wins}-${d.fav.losses}` : '0-0'}</small></div>${(!compact && pills) ? `<div class="brain-day-games">${pills}</div>` : ''}</div>`;
+      }).join('');
+      return `<div class="brain-sec${compact ? ' rec-roi-strip' : ''}"><h4>Recommendations Daily ROI</h4>${summaryLine}${dayRows ? `<div class="brain-days">${dayRows}</div>` : ''}</div>`;
+    };
 
     let drawer = '';
     if (heat.brainOpen) {
+      const recSec = recSectionHtml(false);
       const noteHtml = L.calibrationNote ? `<div class="brain-note">${esc(L.calibrationNote)}</div>` : '';
       const rulesHtml = rules.length
         ? `<div class="brain-sec"><h4>Learned Playbook (${rules.length})</h4><div class="brain-rules">${rules.map((r, i) => `<div class="brain-rule"><span class="brain-scope ${r.weight === 'high' ? 'hi' : ''}">${esc(r.scope || 'ALL')}</span><div><b>${i + 1}. ${esc(r.rule || '')}</b><small>${esc(r.evidence || '')}</small></div></div>`).join('')}</div></div>`
@@ -476,9 +510,12 @@
           return `<div class="brain-rec"><span class="intel-wl ${cls}">${esc(res === 'PASS' ? '—' : res)}</span><span class="intel-am">${esc(pretty(g.matchup || ''))}</span><span class="intel-meta">${esc(g.score || '')} · ${esc(lbl)}</span></div>`;
         }).join('')}</div></div>`
         : '';
-      drawer = `<div class="brain-drawer">${noteHtml}${rulesHtml}${lessonsHtml}${recHtml}</div>`;
+      drawer = `<div class="brain-drawer">${recSec}${noteHtml}${rulesHtml}${lessonsHtml}${recHtml}</div>`;
+    } else if (heat.onlyRecs) {
+      const strip = recSectionHtml(true);
+      if (strip) drawer = `<div class="brain-drawer">${strip}</div>`;
     }
-    const bar = `<button type="button" class="brain-bar"><span class="brain-title">AI Brain</span><span class="brain-stat"><small>AI</small> ${aiTxt}</span><span class="brain-stat"><small>House edge</small> ${hnTxt}</span><span class="brain-stat"><small>Rules</small> <b>${rules.length}</b> ${heat.brainOpen ? '▴' : '▾'}</span></button>`;
+    const bar = `<button type="button" class="brain-bar"><span class="brain-title">AI Brain</span><span class="brain-stat"><small>Recs ROI</small> ${recTxt}</span><span class="brain-stat"><small>AI</small> ${aiTxt}</span><span class="brain-stat"><small>House edge</small> ${hnTxt}</span><span class="brain-stat"><small>Rules</small> <b>${rules.length}</b> ${heat.brainOpen ? '▴' : '▾'}</span></button>`;
     const nextHtml = `${bar}${drawer}`;
     if (el.dataset.sig !== nextHtml) {
       el.dataset.sig = nextHtml;

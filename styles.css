@@ -1809,6 +1809,49 @@ body.roi-mode.roi-fit { height: 100vh; overflow: hidden; padding-bottom: 10px; }
   font-size: 10.5px;
 }
 .brain-recents { display: grid; gap: 3px; }
+.brain-rec-sum {
+  color: var(--muted);
+  font-size: 10.5px;
+  margin: 0 0 6px;
+}
+.brain-rec-sum b { color: var(--text); }
+.brain-days { display: grid; gap: 5px; }
+.brain-day {
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: rgba(238, 243, 251, 0.04);
+  border: 1px solid rgba(238, 243, 251, 0.07);
+}
+.brain-day-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 10.5px;
+}
+.brain-day-head small {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 9.5px;
+}
+.brain-day-games {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+.rec-day-chip {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(147, 160, 181, 0.14);
+  color: var(--muted);
+}
+.rec-day-chip.w { background: rgba(52, 211, 153, 0.16); color: #6ee7b7; }
+.rec-day-chip.l { background: rgba(251, 113, 133, 0.16); color: #fda4af; }
+.brain-bar .up, .brain-drawer .up { color: #34d399; }
+.brain-bar .down, .brain-drawer .down { color: #fb7185; }
 .brain-rec {
   display: grid;
   grid-template-columns: 18px minmax(0, 1fr) auto;
