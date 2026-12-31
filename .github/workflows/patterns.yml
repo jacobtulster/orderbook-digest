@@ -2,7 +2,10 @@ name: Pattern engine
 
 on:
   schedule:
-    - cron: "*/20 * * * *"
+    - cron: "11,31,51 * * * *"
+  workflow_run:
+    workflows: ["Snapshot heat map"]
+    types: [completed]
   workflow_dispatch:
 
 concurrency:
@@ -11,6 +14,7 @@ concurrency:
 
 jobs:
   patterns:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

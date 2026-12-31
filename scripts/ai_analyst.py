@@ -227,16 +227,17 @@ def build_pings_summary(game, pat):
     win_p = max(hp, ap)
     lose_p = min(hp, ap)
     win_team = home_t if hp > ap else away_t
+    pre_a = int((pat or {}).get("pre1hAway") or 0)
+    pre_h = int((pat or {}).get("pre1hHome") or 0)
+    pre_win = pre_h if hp > ap else pre_a
     if hp == ap:
         verdict = f"SPLIT PINGS ({hp}-{ap})"
-    elif gap >= 4 or (win_p >= 5 and win_p >= lose_p * 2):
+    elif gap >= 4 or (win_p >= 5 and win_p >= lose_p * 2) or (win_p >= 3 and win_p >= lose_p * 2 and pre_win >= 2):
         verdict = f"PINGS STRONGLY FAVOR {win_team} ({win_p}-{lose_p})"
-    elif gap == 3:
+    elif gap == 3 or (win_p >= 3 and win_p >= lose_p * 2):
         verdict = f"PINGS FAVOR {win_team} ({win_p}-{lose_p})"
     else:
         verdict = f"SMALL PING LEAN to {win_team} ({win_p}-{lose_p} — tiny boost only)"
-    pre_a = int((pat or {}).get("pre1hAway") or 0)
-    pre_h = int((pat or {}).get("pre1hHome") or 0)
     if pre_a + pre_h > 0:
         pre_txt = f"; 1hr-before pings: {home_t} {pre_h} - {away_t} {pre_a}"
     else:
@@ -393,8 +394,10 @@ def compute_3part_guide(game, pat):
             ping_pts = 3.5
         elif gap >= 4 or (pick_p >= 5 and pick_p >= opp_p * 2):
             ping_pts = 3.0
-        elif gap == 3:
-            ping_pts = 2.5 if pre_pick >= 2 else 2.0
+        elif gap == 3 or (pick_p >= 3 and pick_p >= opp_p * 2 and pre_pick >= 2):
+            ping_pts = 3.0
+        elif pick_p >= 3 and pick_p >= opp_p * 2:
+            ping_pts = 2.5
         elif gap in (1, 2):
             ping_pts = 1.0 if pre_pick >= 1 else 0.5
         elif gap == 0:
@@ -402,10 +405,11 @@ def compute_3part_guide(game, pat):
         else:
             ping_pts = -3.5
 
-        raw_total = heat_pts + line_pts + ping_pts
+        trifecta_pts = 1.0 if (heat_side == role and heat_score >= 8 and line_pts >= 2.0 and pick_p >= 3 and pick_p > opp_p) else 0.0
+        raw_total = heat_pts + line_pts + ping_pts + trifecta_pts
         score = max(1, min(10, round(raw_total)))
         role_scores[role] = score
-        role_breakdowns[role] = (raw_total, heat_pts, line_pts, ping_pts)
+        role_breakdowns[role] = (raw_total, heat_pts, line_pts, ping_pts, trifecta_pts)
 
     top_role = "DOG" if role_scores["DOG"] >= role_scores["FAV"] else "FAV"
     top_raw = role_breakdowns[top_role][0]
@@ -413,7 +417,8 @@ def compute_3part_guide(game, pat):
     top_side = dog_side if top_role == "DOG" else fav_side
     top_team = dog_name if top_role == "DOG" else fav_name
     other_role = "FAV" if top_role == "DOG" else "DOG"
-    _, h_p, l_p, p_p = role_breakdowns[top_role]
+    _, h_p, l_p, p_p, t_p = role_breakdowns[top_role]
+    tri_txt = f" + TRIFECTA {t_p:+.1f}" if t_p > 0 else ""
 
     if top_raw < 4.5 or (top_score <= 4):
         target_role = "PASS"
@@ -433,7 +438,7 @@ def compute_3part_guide(game, pat):
         summary = (
             f"Heat {heat_side or 'NONE'} {heat_score}/10 | "
             f"Target: {target_team} ({target_role}) {target_score}/10 "
-            f"[heat {h_p:+.1f} + line {l_p:+.1f} + pings {p_p:+.1f} = {top_raw:.1f}] "
+            f"[heat {h_p:+.1f} + line {l_p:+.1f} + pings {p_p:+.1f}{tri_txt} = {top_raw:.1f}] "
             f"vs {other_role} {role_scores[other_role]}/10"
         )
 
@@ -481,7 +486,7 @@ def build_pillar_scoreboard(game, pat):
         win_p, lose_p = max(hp, ap), min(hp, ap)
         gap = abs(hp - ap)
         p1_team = home_t if hp > ap else away_t
-        if gap >= 3 or (win_p >= 5 and win_p >= lose_p * 2):
+        if gap >= 3 or (win_p >= 3 and win_p >= lose_p * 2):
             p1_strength = "STRONG"
             p1_txt = f"{p1_team} STRONG ({win_p}-{lose_p})"
         else:

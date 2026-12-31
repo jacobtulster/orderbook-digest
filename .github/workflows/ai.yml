@@ -2,7 +2,10 @@ name: AI game analyst
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "7,22,37,52 * * * *"
+  workflow_run:
+    workflows: ["Pattern engine"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       force_reanalyze:
@@ -16,6 +19,7 @@ concurrency:
 
 jobs:
   analyze:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

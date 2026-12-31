@@ -117,6 +117,18 @@
         "skeptic": "Arsenal picked up mild moneyline steam (-163 to -182) and owned the first ping, creating a small headwind against the dog.",
         "verdict": "Strong lean on Fulham +1 (8/10) — overwhelming Pings + ideal Heat Map confluence easily outweighs mild Arsenal ML steam."
       }
+    },
+    {
+      "matchup": "Florida Gators vs Nebraska Cornhuskers",
+      "sport": "NCAAF",
+      "spot": "Pregame NCAAF; true 3-pillar DOG trifecta: Heat map DOG 8/10 (House wants DOG Nebraska with 57% skew on $507K, Book's Best +$163K Nebraska win vs Book's Worst -$134K Florida -3+); Open->Close moved toward DOG (FLA -3 -> -2.5, NEB ML +135 -> +125); Pings DOG 10/10 (3-1 Nebraska, all 3-1 in 1hr-before).",
+      "expectedOutput": {
+        "pick": "Nebraska +2.5",
+        "confidence": 10,
+        "hunter": "Perfect 3-pillar underdog trifecta: 3-1 Nebraska pings (all 1hr-before), spread/ML steam toward Nebraska (-3 to -2.5, +135 to +125), and a clean DOG 8/10 heat map (+$163K best vs -$134K worst on $507K).",
+        "skeptic": "Florida grabbed the opening ping and small-sample k-NN leans slightly favorite (14-11), but all three core pillars cleanly align on Nebraska.",
+        "verdict": "Max-conviction trifecta on Nebraska +2.5 (10/10) — pings, line movement, and heat map all aligned on the dog."
+      }
     }
   ]
 }
