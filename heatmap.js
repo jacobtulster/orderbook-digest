@@ -55,6 +55,7 @@
     ratings: new Map(),
     pregameMaps: new Map(),
     pregameAt: '',
+    clientPregameBooks: new Map(),
     patternsCache: null,
     patternsEtag: '',
     aiCache: null,
@@ -3451,16 +3452,22 @@
     return Number.isFinite(game.startMs) && Date.now() >= game.startMs;
   }
 
-  function ratingBooks(game) {
+  function diamondBooks(game) {
     const row = cacheRow(game);
     if (row && Array.isArray(row.pregameBooks) && row.pregameBooks.length) {
       if (!row._preBooks) row._preBooks = hydrateBooks(game, row.pregameBooks);
       return row._preBooks;
     }
-    if (!gameStarted(game)) return heat.gameBooks.get(game.key) || [];
-    const live = cacheLive(game) || heat.scores.get(game.key) || ((heat.maps.get(game.key) || {}).live) || null;
-    if (live && live.state === 'post') return heat.gameBooks.get(game.key) || [];
-    return [];
+    if (!gameStarted(game)) {
+      const livePre = heat.gameBooks.get(game.key) || [];
+      if (livePre.length) heat.clientPregameBooks.set(game.key, livePre.map((b) => ({ ...b })));
+      return livePre;
+    }
+    return heat.clientPregameBooks.get(game.key) || [];
+  }
+
+  function ratingBooks(game) {
+    return diamondBooks(game);
   }
 
   function pregameMap(game) {
@@ -4110,7 +4117,7 @@
   }
 
   function bookMarkets(game) {
-    const books = heat.gameBooks.get(game.key) || [];
+    const books = diamondBooks(game);
     if (!books.length) return null;
     const ml = books.filter((b) => b.kind === 'ml');
     const spreadAt = mainSpreadStrike(game, books);
@@ -4127,8 +4134,8 @@
   }
 
   function worstRemaining(game) {
-    const map = heat.maps.get(game.key) || null;
-    const live = heat.scores.get(game.key) || (map && map.live) || null;
+    const map = pregameMap(game);
+    const live = gameLive(game);
     if (live && live.state === 'post') return null;
     const names = (map && map.names) || halves(game.matchup) || { away: game.matchup, home: '' };
     const label = `${(live && live.awayAbbr) || pretty(names.away)}–${(live && live.homeAbbr) || pretty(names.home)}`;
@@ -4141,9 +4148,9 @@
         pl: map.worst.pl,
       };
     }
-    const books = heat.gameBooks.get(game.key) || [];
+    const books = diamondBooks(game);
     if (!books.length) return null;
-    const scores = chanceModel(game, books, names, live).filter((score) => score.p > 0);
+    const scores = chanceModel(game, books, names, null).filter((score) => score.p > 0);
     if (!scores.length) return null;
     let worst = null;
     for (const score of scores) {
@@ -4163,7 +4170,7 @@
   }
 
   function settledBooks(game) {
-    const live = heat.scores.get(game.key) || ((heat.maps.get(game.key) || {}).live) || null;
+    const live = gameLive(game);
     const markets = bookMarkets(game);
     if (!markets || !live || live.state !== 'post' || live.away == null || live.home == null) return null;
     const score = {
@@ -4348,7 +4355,7 @@
     }).join('');
     const detail = pick ? `<div class="diamond-detail">
       <div class="diamond-detail-head">
-        <div><h4>${esc(pick.teams[0].name)} vs ${esc(pick.teams[1].name)}</h4><p>${esc(bookCash(pick.handle))} wagered · Final ${pick.score.away}–${pick.score.home}</p></div>
+        <div><h4>${esc(pick.teams[0].name)} vs ${esc(pick.teams[1].name)}</h4><p>${esc(bookCash(pick.handle))} pregame wagered · Final ${pick.score.away}–${pick.score.home}</p></div>
         <button type="button" class="diamond-close" data-diamond-pick="">Close</button>
       </div>
       <div class="diamond-split">
