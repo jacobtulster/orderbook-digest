@@ -47,6 +47,7 @@
     bookCache: null,
     liveCache: null,
     sort: 'close',
+    aiClose: false,
     heatSport: 'all',
     onlyRecs: false,
     query: '',
@@ -3571,7 +3572,16 @@
     const close = rank.close;
     const beyond = rank.beyond;
     const steep = Number.isFinite(close) && Number.isFinite(beyond) && beyond > close && close > dog;
-    if (!steep) return { dogScore: 0, favScore: Math.min(0.5, (fav - dog) / span) };
+    if (!steep) {
+      const coverOnly = Number.isFinite(close) && Number.isFinite(beyond) && beyond > 0 && close < 0 && dog < 0;
+      if (coverOnly) {
+        const peak = Math.max(Math.abs(beyond), Math.abs(close), Math.abs(dog), mapPeak, 1);
+        const coverGap = Math.min(1, (beyond - Math.max(close, dog)) / peak / 0.85);
+        const bothRed = Math.min(1, Math.min(Math.abs(close), Math.abs(dog)) / peak / 0.45);
+        return { dogScore: 0, favScore: Math.min(0.8, 0.5 * coverGap + 0.3 * bothRed) };
+      }
+      return { dogScore: 0, favScore: Math.min(0.5, (fav - dog) / span) };
+    }
     const peak = Math.max(Math.abs(beyond), Math.abs(close), Math.abs(dog), mapPeak, 1);
     const coverShare = Math.min(1, (beyond - close) / peak / 0.35);
     const dogShare = Math.min(1, (close - dog) / peak / 0.5);
@@ -3610,10 +3620,25 @@
     return false;
   }
 
-  function capHeatScore(score, map, side) {
+  function favCoverAligned(map, rank) {
+    const cells = map && map.cells;
+    if (!cells || cells.length < 3 || !rank) return false;
+    const bestPl = map.best && Number.isFinite(map.best.pl) ? map.best.pl : null;
+    const worstPl = map.worst && Number.isFinite(map.worst.pl) ? map.worst.pl : null;
+    if (bestPl == null || worstPl == null || !(bestPl > 0) || !(worstPl < 0)) return false;
+    const bestR = badgeRow(cells, "BOOK'S BEST");
+    const worstR = badgeRow(cells, "BOOK'S WORST");
+    return bestR === 0 && worstR > 0
+      && Number.isFinite(rank.beyond) && rank.beyond > 0
+      && Number.isFinite(rank.close) && rank.close < 0
+      && Number.isFinite(rank.dog) && rank.dog < 0;
+  }
+
+  function capHeatScore(score, map, side, rank) {
     if (score == null) return score;
-    if (!topBottomAligned(map, side)) return Math.min(score, 6);
-    return score;
+    if (topBottomAligned(map, side)) return score;
+    if (side === 'FAV' && favCoverAligned(map, rank)) return Math.min(score, 8);
+    return Math.min(score, 6);
   }
 
   function rateGames(games) {
@@ -3646,7 +3671,7 @@
       const heatReady = !!(heatScorePair && (heatScorePair.dogScore > 0 || heatScorePair.favScore > 0));
       const heatSide = heatReady ? pickSide(heatScorePair.dogScore, heatScorePair.favScore) : '';
       const rawHeat = heatReady ? outOfTen(heatSide === 'DOG' ? heatScorePair.dogScore : heatScorePair.favScore) : null;
-      const heatScore = capHeatScore(rawHeat, map, heatSide);
+      const heatScore = capHeatScore(rawHeat, map, heatSide, rank);
       const countSide = counted ? pickSide(dogDisp, favDisp) : '';
       const countScore = countSide === 'DOG' ? dogDisp : favDisp;
       if (!heatReady && !counted) continue;
@@ -3903,6 +3928,21 @@
         if (!ai || aiPickRole(game) !== want) return -1;
         return Number(ai.confidence) || 0;
       };
+      if (heat.aiClose) {
+        return games.sort((a, b) => {
+          const done = finalsLast(a, b);
+          if (done) return done;
+          const ma = aiPickRole(a) === want ? 0 : 1;
+          const mb = aiPickRole(b) === want ? 0 : 1;
+          if (ma !== mb) return ma - mb;
+          const dt = Math.abs(gameClock(a) - now) - Math.abs(gameClock(b) - now) || gameClock(a) - gameClock(b);
+          if (dt) return dt;
+          const sa = aiScore(a);
+          const sb = aiScore(b);
+          if (sb !== sa) return sb - sa;
+          return ((heat.maps.get(b.key) || {}).dollars || 0) - ((heat.maps.get(a.key) || {}).dollars || 0);
+        });
+      }
       return games.sort((a, b) => {
         const done = finalsLast(a, b);
         if (done) return done;
@@ -3959,6 +3999,10 @@
 
   function tileGames() {
     let games = listedGames();
+    if (heat.aiClose && (heat.sort === 'aiFav' || heat.sort === 'aiDog') && heat.aiCache && heat.aiCache.games) {
+      const want = heat.sort === 'aiFav' ? 'FAV' : 'DOG';
+      games = games.filter((game) => aiPickRole(game) === want);
+    }
     if (heat.onlyRecs) games = games.filter(isRecommendedGame);
     if (heat.heatSport === 'all') return games;
     return games.filter((game) => sportKey(game.sport) === heat.heatSport);
@@ -4039,6 +4083,10 @@
     ['aiDog', 'AI Dog'],
   ];
 
+  function sortButtonActive(key) {
+    return heat.sort === key || (heat.aiClose && key === 'close' && (heat.sort === 'aiFav' || heat.sort === 'aiDog'));
+  }
+
   function ensureSortButtons() {
     if (!sortBar || typeof document.createElement !== 'function') return;
     const tools = sortBar.querySelector('.heat-tools');
@@ -4057,7 +4105,7 @@
         if (typeof btn.setAttribute === 'function') btn.setAttribute('data-sort', key);
       }
       if (btn.textContent !== label) btn.textContent = label;
-      if (btn.classList && typeof btn.classList.toggle === 'function') btn.classList.toggle('on', heat.sort === key);
+      if (btn.classList && typeof btn.classList.toggle === 'function') btn.classList.toggle('on', sortButtonActive(key));
       if (tools && typeof sortBar.insertBefore === 'function') sortBar.insertBefore(btn, tools);
       else if (typeof sortBar.appendChild === 'function') sortBar.appendChild(btn);
     }
@@ -4584,7 +4632,14 @@
       const missing = games.filter((g) => !(cacheRow(g) && cacheRow(g).kalshiLines));
       if (missing.length) window.LineMoves.refresh(missing);
     }
-    const emptyHtml = `<div class="empty">${heat.heatSport === 'all' ? 'No heat maps for today’s slate yet.' : `No ${esc(heat.heatSport)} heat maps right now.`}</div>`;
+    const aiEmptyLabel = heat.aiClose && heat.sort === 'aiFav'
+      ? 'AI Fav '
+      : (heat.aiClose && heat.sort === 'aiDog' ? 'AI Dog ' : '');
+    const recEmptyLabel = heat.onlyRecs ? 'recommended ' : '';
+    const emptyText = aiEmptyLabel || recEmptyLabel || heat.heatSport !== 'all'
+      ? `No ${recEmptyLabel}${aiEmptyLabel}${heat.heatSport === 'all' ? '' : `${esc(heat.heatSport)} `}heat maps right now.`
+      : 'No heat maps for today’s slate yet.';
+    const emptyHtml = `<div class="empty">${emptyText}</div>`;
     patchGrid(games, emptyHtml);
   }
 
@@ -4656,9 +4711,9 @@
   async function paintFromCache() {
     const snap = await loadBookCache();
     const liveSnap = await loadLiveCache();
-    loadPatternsCache().catch(() => {});
-    loadAiCache().catch(() => {});
-    loadLearningCache().catch(() => {});
+    loadPatternsCache().catch(() => { });
+    loadAiCache().catch(() => { });
+    loadLearningCache().catch(() => { });
     if (!snap) return false;
     const liveAt = (liveSnap && liveSnap.updatedAt) || '';
     if (heat.bookAt === snap.updatedAt && heat.primed.size) {
@@ -4720,7 +4775,7 @@
     render();
     if (!heat.scoredOnce) {
       heat.scoredOnce = true;
-      refreshScores().catch(() => {});
+      refreshScores().catch(() => { });
     }
     let warmed = 0;
     for (const game of visibleGames()) {
@@ -4782,43 +4837,43 @@
     if (!heat.games.length || heat.scoring) return;
     heat.scoring = true;
     try {
-    await loadLiveCache();
-    const jobs = [];
-    for (const game of heat.games) {
-      if (!C.BOARDS[game.sport]) continue;
-      const listed = Number.isFinite(game.startMs) ? game.startMs : tickerStartMs(game.key);
-      const dates = new Set(C.datesFor(Number.isFinite(listed) ? listed : Date.now()));
-      dates.add(C.etDate(Date.now()));
-      if (!Number.isFinite(listed)) {
-        dates.add(C.etDate(Date.now() - 86400000));
-        dates.add(C.etDate(Date.now() + 86400000));
+      await loadLiveCache();
+      const jobs = [];
+      for (const game of heat.games) {
+        if (!C.BOARDS[game.sport]) continue;
+        const listed = Number.isFinite(game.startMs) ? game.startMs : tickerStartMs(game.key);
+        const dates = new Set(C.datesFor(Number.isFinite(listed) ? listed : Date.now()));
+        dates.add(C.etDate(Date.now()));
+        if (!Number.isFinite(listed)) {
+          dates.add(C.etDate(Date.now() - 86400000));
+          dates.add(C.etDate(Date.now() + 86400000));
+        }
+        for (const date of dates) jobs.push(loadScoreboard(game.sport, date));
       }
-      for (const date of dates) jobs.push(loadScoreboard(game.sport, date));
-    }
-    await Promise.all(jobs);
-    const order = heat.games.slice().sort((a, b) => {
-      const rank = (game) => {
-        const live = heat.scores.get(game.key);
-        return live && live.state === 'in' ? 0 : 1;
-      };
-      return rank(a) - rank(b);
-    });
-    let built = 0;
-    for (const game of order) {
-      const books = heat.gameBooks.get(game.key);
-      if (!books || !books.length) continue;
-      if (!needsMap(game)) continue;
-      try {
-        const live = await espnLive(game) || rememberLive(game, cacheLive(game));
-        const prev = heat.maps.get(game.key);
-        const sig = lineSignature(game);
-        if (prev && !prev.error && sameLiveStamp(prev.live, live) && prev.lineSig === sig) continue;
-        heat.maps.set(game.key, buildMap(game, books, live));
-        if (prev && prev.lineSig !== sig) heat.pregameMaps.delete(game.key);
-      } catch { /* keep the last good map */ }
-      if (built++ % 5 === 0) await idle();
-    }
-    render();
+      await Promise.all(jobs);
+      const order = heat.games.slice().sort((a, b) => {
+        const rank = (game) => {
+          const live = heat.scores.get(game.key);
+          return live && live.state === 'in' ? 0 : 1;
+        };
+        return rank(a) - rank(b);
+      });
+      let built = 0;
+      for (const game of order) {
+        const books = heat.gameBooks.get(game.key);
+        if (!books || !books.length) continue;
+        if (!needsMap(game)) continue;
+        try {
+          const live = await espnLive(game) || rememberLive(game, cacheLive(game));
+          const prev = heat.maps.get(game.key);
+          const sig = lineSignature(game);
+          if (prev && !prev.error && sameLiveStamp(prev.live, live) && prev.lineSig === sig) continue;
+          heat.maps.set(game.key, buildMap(game, books, live));
+          if (prev && prev.lineSig !== sig) heat.pregameMaps.delete(game.key);
+        } catch { /* keep the last good map */ }
+        if (built++ % 5 === 0) await idle();
+      }
+      render();
     } finally {
       heat.scoring = false;
     }
@@ -4841,7 +4896,7 @@
       await refreshMaps();
       await refreshDigestGames();
       render();
-      refreshSlate().then(() => render()).catch(() => {});
+      refreshSlate().then(() => render()).catch(() => { });
     } catch (err) {
       heat.status = `Could not load the heat map (${err.message})`;
       render();
@@ -4884,8 +4939,25 @@
       }
       const btn = event.target.closest('[data-sort]');
       if (!btn) return;
-      heat.sort = btn.dataset.sort;
-      for (const chip of sortBar.querySelectorAll('[data-sort]')) chip.classList.toggle('on', chip === btn);
+      const key = btn.dataset.sort;
+      const isAi = (k) => k === 'aiFav' || k === 'aiDog';
+      if (key === 'close' && isAi(heat.sort)) {
+        heat.aiClose = !heat.aiClose;
+      } else if (isAi(key)) {
+        if (heat.sort === key && heat.aiClose) {
+          heat.sort = 'close';
+          heat.aiClose = false;
+        } else if (isAi(heat.sort) && heat.sort !== key) {
+          heat.sort = key;
+        } else {
+          heat.sort = key;
+          heat.aiClose = false;
+        }
+      } else {
+        heat.sort = key;
+        heat.aiClose = false;
+      }
+      for (const chip of sortBar.querySelectorAll('[data-sort]')) chip.classList.toggle('on', sortButtonActive(chip.dataset.sort));
       render(true);
     });
   }
@@ -4921,7 +4993,7 @@
     }
     try {
       await refreshMaps();
-      refreshSlate().then(() => refreshMaps()).catch(() => {});
+      refreshSlate().then(() => refreshMaps()).catch(() => { });
     } catch (err) {
       heat.status = `Heat map refresh failed (${err.message})`;
       render();
@@ -4935,7 +5007,7 @@
   function wake() {
     if (document.hidden || !heat.started) return;
     pulse();
-    refreshScores().catch(() => {});
+    refreshScores().catch(() => { });
   }
 
   function connectHeatStream() {
@@ -4953,7 +5025,7 @@
         }
         streamBusy = true;
         paintFromCache()
-          .catch(() => {})
+          .catch(() => { })
           .finally(() => {
             streamBusy = false;
             if (streamQueued) {
@@ -4984,15 +5056,15 @@
 
   setInterval(() => {
     if (document.hidden || !heat.started) return;
-    refreshMaps().catch(() => {});
+    refreshMaps().catch(() => { });
   }, TRADE_MS);
   setInterval(() => {
     if (document.hidden || !heat.started) return;
-    refreshScores().catch(() => {});
+    refreshScores().catch(() => { });
   }, SCORE_MS);
   setInterval(() => {
     if (document.hidden || !heat.started) return;
-    refreshSlate().then(render).catch(() => {});
+    refreshSlate().then(render).catch(() => { });
   }, DIGEST_MS);
   document.addEventListener('visibilitychange', wake);
   window.addEventListener('pageshow', wake);

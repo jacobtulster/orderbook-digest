@@ -297,12 +297,16 @@ def compute_heat_rating(books, sport, kalshi_lines):
     else:
         side = "FAV"
         steep = (close is not None) and (beyond > close) and (close > dog)
-        if not steep:
-            raw = min(0.5, (fav - dog) / span)
-        else:
+        if steep:
             cov = min(1.0, (beyond - close) / peak / 0.35)
             dg = min(1.0, (close - dog) / peak / 0.5)
             raw = min(1.0, 0.6 * cov + 0.4 * dg)
+        elif (close is not None) and (beyond > 0) and (close < 0) and (dog < 0):
+            cover_gap = min(1.0, (beyond - max(close, dog)) / peak / 0.85)
+            both_red = min(1.0, min(abs(close), abs(dog)) / peak / 0.45)
+            raw = min(0.8, 0.5 * cover_gap + 0.3 * both_red)
+        else:
+            raw = min(0.5, (fav - dog) / span)
     score = max(0, min(10, round(raw * 10)))
     best_pl = max(row_pls)
     worst_pl = min(row_pls)
@@ -312,8 +316,19 @@ def compute_heat_rating(books, sport, kalshi_lines):
         (side == "FAV" and best_r == 0 and worst_r == 2)
         or (side == "DOG" and worst_r == 0 and best_r == 2)
     )
+    fav_cover_aligned = (
+        side == "FAV"
+        and best_pl > 0
+        and worst_pl < 0
+        and best_r == 0
+        and worst_r > 0
+        and (close is not None)
+        and beyond > 0
+        and close < 0
+        and dog < 0
+    )
     if not aligned:
-        score = min(score, 6)
+        score = min(score, 8 if fav_cover_aligned else 6)
     return {
         "heatSide": side,
         "heatScore": int(score),
