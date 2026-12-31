@@ -344,7 +344,7 @@ def compute_3part_guide(game, pat):
         if heat_score <= 0 or heat_side not in ("FAV", "DOG"):
             heat_pts = 2.5
         elif heat_side == role:
-            heat_pts = heat_score * 0.55
+            heat_pts = heat_score * 0.60
             if abs(skew) >= 0.45 and heat_score in (5, 6):
                 heat_pts += 0.75
         else:
@@ -368,7 +368,7 @@ def compute_3part_guide(game, pat):
             elif sp_toward <= -2.0:
                 line_pts = -2.0
             elif sp_toward <= -0.5 or ml_toward <= -0.02:
-                line_pts = -1.5
+                line_pts = -1.0
             else:
                 line_pts = 0.0
         else:
@@ -406,10 +406,13 @@ def compute_3part_guide(game, pat):
             ping_pts = -3.5
 
         trifecta_pts = 1.0 if (heat_side == role and heat_score >= 8 and line_pts >= 2.0 and pick_p >= 3 and pick_p > opp_p) else 0.0
-        raw_total = heat_pts + line_pts + ping_pts + trifecta_pts
+        dual_pts = 0.0
+        if trifecta_pts == 0.0 and heat_side == role and heat_score >= 8 and pick_p >= 1 and pick_p > opp_p and ping_pts < 2.0:
+            dual_pts = 2.0 if (heat_score >= 9 and opp_p == 0) else 1.5
+        raw_total = heat_pts + line_pts + ping_pts + trifecta_pts + dual_pts
         score = max(1, min(10, round(raw_total)))
         role_scores[role] = score
-        role_breakdowns[role] = (raw_total, heat_pts, line_pts, ping_pts, trifecta_pts)
+        role_breakdowns[role] = (raw_total, heat_pts, line_pts, ping_pts, trifecta_pts, dual_pts)
 
     top_role = "DOG" if role_scores["DOG"] >= role_scores["FAV"] else "FAV"
     top_raw = role_breakdowns[top_role][0]
@@ -417,10 +420,14 @@ def compute_3part_guide(game, pat):
     top_side = dog_side if top_role == "DOG" else fav_side
     top_team = dog_name if top_role == "DOG" else fav_name
     other_role = "FAV" if top_role == "DOG" else "DOG"
-    _, h_p, l_p, p_p, t_p = role_breakdowns[top_role]
-    tri_txt = f" + TRIFECTA {t_p:+.1f}" if t_p > 0 else ""
+    _, h_p, l_p, p_p, t_p, d_p = role_breakdowns[top_role]
+    bonus_txt = ""
+    if t_p > 0:
+        bonus_txt += f" + TRIFECTA {t_p:+.1f}"
+    if d_p > 0:
+        bonus_txt += f" + DUAL {d_p:+.1f}"
 
-    if top_raw < 4.5 or (top_score <= 4):
+    if top_raw < 5.0 or (top_score <= 4):
         target_role = "PASS"
         target_side = "pass"
         target_team = "Pass"
@@ -438,7 +445,7 @@ def compute_3part_guide(game, pat):
         summary = (
             f"Heat {heat_side or 'NONE'} {heat_score}/10 | "
             f"Target: {target_team} ({target_role}) {target_score}/10 "
-            f"[heat {h_p:+.1f} + line {l_p:+.1f} + pings {p_p:+.1f}{tri_txt} = {top_raw:.1f}] "
+            f"[heat {h_p:+.1f} + line {l_p:+.1f} + pings {p_p:+.1f}{bonus_txt} = {top_raw:.1f}] "
             f"vs {other_role} {role_scores[other_role]}/10"
         )
 
@@ -848,7 +855,7 @@ def build_system_instruction(learning, doctrine=None):
             d_lines = []
             for idx, r in enumerate(d_rules, 1):
                 d_lines.append(f"  {idx}. [{r.get('scope','ALL')}/{r.get('weight','high')}] {r.get('rule','')}")
-            for ex in d_exs[:5]:
+            for ex in d_exs[:6]:
                 eo = ex.get("expectedOutput") or {}
                 d_lines.append(
                     f"  CALIBRATION EXAMPLE ({ex.get('sport','')} {ex.get('matchup','')}): {ex.get('spot','')} "

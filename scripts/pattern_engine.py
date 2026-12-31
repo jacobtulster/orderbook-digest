@@ -7,6 +7,7 @@ import math
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -110,7 +111,7 @@ def halves(matchup):
     return "", ""
 
 
-STOP_WORDS = {"fc", "afc", "cf", "sc", "the", "city", "united", "st", "saint", "u", "univ", "university", "state"}
+STOP_WORDS = {"fc", "afc", "cf", "sc", "the", "city", "united", "st", "saint", "u", "ul", "univ", "university", "state"}
 
 
 def tokens(name):
@@ -131,12 +132,16 @@ def name_score(a, b):
 
 
 def match_pair(away_a, home_a, away_b, home_b):
-    s_direct = min(name_score(away_a, away_b), name_score(home_a, home_b))
-    s_swap = min(name_score(away_a, home_b), name_score(home_a, away_b))
-    if s_direct >= 0.65 and s_direct >= s_swap:
-        return s_direct, False
-    if s_swap >= 0.65:
-        return s_swap, True
+    d1, d2 = name_score(away_a, away_b), name_score(home_a, home_b)
+    w1, w2 = name_score(away_a, home_b), name_score(home_a, away_b)
+    d_ok = min(d1, d2) >= 0.65 or (max(d1, d2) >= 0.95 and min(d1, d2) >= 0.45)
+    w_ok = min(w1, w2) >= 0.65 or (max(w1, w2) >= 0.95 and min(w1, w2) >= 0.45)
+    d_avg = (d1 + d2) / 2.0
+    w_avg = (w1 + w2) / 2.0
+    if d_ok and (not w_ok or d_avg >= w_avg):
+        return d_avg, False
+    if w_ok:
+        return w_avg, True
     return 0.0, False
 
 
@@ -633,13 +638,17 @@ def load_live_books():
 def load_live_pings():
     if not FEED_DIGEST:
         return []
-    try:
-        raw, _ = http_get_bytes(FEED_DIGEST, auth=False, timeout=15)
-        data = json.loads(raw.decode("utf-8"))
-        return data.get("alerts") or []
-    except Exception as err:
-        print(f"[patterns] digest fetch failed: {err}", flush=True)
-        return []
+    for attempt in range(2):
+        try:
+            raw, _ = http_get_bytes(FEED_DIGEST, auth=False, timeout=25)
+            data = json.loads(raw.decode("utf-8"))
+            return data.get("alerts") or []
+        except Exception as err:
+            if attempt == 0:
+                time.sleep(2)
+                continue
+            print(f"[patterns] digest fetch failed: {err}", flush=True)
+    return []
 
 
 def _is_pre1h_alert(alert):

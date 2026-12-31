@@ -129,6 +129,18 @@
         "skeptic": "Florida grabbed the opening ping and small-sample k-NN leans slightly favorite (14-11), but all three core pillars cleanly align on Nebraska.",
         "verdict": "Max-conviction trifecta on Nebraska +2.5 (10/10) — pings, line movement, and heat map all aligned on the dog."
       }
+    },
+    {
+      "matchup": "UL Monroe Warhawks vs Old Dominion Monarchs",
+      "sport": "NCAAB",
+      "spot": "Pregame NCAAB; ideal Heat map FAV 10/10 (House wants FAV Old Dominion with 69% skew on $26K, Book's Best +$3.8K Old Dominion cover vs Book's Worst -$7.2K UL Monroe win); aligned 1-0 ping on Old Dominion (First Ping Old Dominion -13.5); spread moved ODU -14.5 -> -13.5 (+1pt toward dog, preventing 10/10).",
+      "expectedOutput": {
+        "pick": "Old Dominion -13.5",
+        "confidence": 8,
+        "hunter": "Ideal FAV 10/10 heat map on Old Dominion (69% house skew, +$3.8K cover best vs -$7.2K UL Monroe worst) pairs with an aligned 1-0 ping and first ping ownership.",
+        "skeptic": "The spread drifted 1 point toward UL Monroe (-14.5 to -13.5), keeping this from a 10/10 trifecta.",
+        "verdict": "Strong favorite lean on Old Dominion -13.5 (8/10) — ideal 10/10 heat map and aligned ping outweigh the mild 1-point line drift."
+      }
     }
   ]
 }
